@@ -145,9 +145,6 @@ func (h *hashRolling) StitchToPreviousBlock(
 	h.next_ix = position
 }
 
-func (*hashRolling) PrepareDistanceCache(distance_cache []int) {
-}
-
 func (h *hashRolling) FindLongestMatch(
 	dictionary *common.EncoderDictionary,
 	data []byte,

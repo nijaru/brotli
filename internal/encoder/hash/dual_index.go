@@ -49,11 +49,8 @@ func (r *positionRows[P, R]) add(key uint32, pos uint) {
 	r.counts[key] = n + 1
 }
 
-func (*dualIndex[P, N, F]) HashTypeLength() uint { return 8 }
-func (*dualIndex[P, N, F]) StoreLookahead() uint { return 8 }
-func (h *dualIndex[P, N, F]) PrepareDistanceCache(cache []int) {
-	prepareDistanceCache(cache, h.params.Num_last_distances_to_check)
-}
+func (*dualIndex[P, N, F]) HashTypeLength() uint             { return 8 }
+func (*dualIndex[P, N, F]) StoreLookahead() uint             { return 8 }
 func (*dualIndex[P, N, F]) Initialize(*common.EncoderParams) {}
 
 func (h *dualIndex[P, N, F]) Prepare(oneShot bool, size uint, _ []byte) {
@@ -122,7 +119,7 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 	cur := pos & mask
 	initial := out.Score
 	out.Len, out.Len_code_delta = 0, 0
-	best := checkRecent(data, mask, cache[:h.params.Num_last_distances_to_check], pos, maxLen, maxBack, 0, out)
+	best := checkRecent(data, mask, cache, h.params.Num_last_distances_to_check, pos, maxLen, maxBack, 0, out)
 	a, b := h.keys(data[cur:])
 
 	// Every match of eight or more bytes hashes to the same long row.

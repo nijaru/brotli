@@ -33,9 +33,8 @@ func newQuick(bits, width, prefix uint, dictionary bool) Handle {
 	return &q
 }
 
-func (*quick) HashTypeLength() uint       { return 8 }
-func (*quick) StoreLookahead() uint       { return 8 }
-func (*quick) PrepareDistanceCache([]int) {}
+func (*quick) HashTypeLength() uint { return 8 }
+func (*quick) StoreLookahead() uint { return 8 }
 
 func (h *quick) Initialize(*common.EncoderParams) {
 	h.positions = make([]uint32, 1<<(64-h.shift)+h.rotate)

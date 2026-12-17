@@ -30,7 +30,7 @@ type State struct {
 	LastInsertLen    uint
 	LastFlushPos     uint64
 	LastProcessedPos uint64
-	DistCache        [common.NumDistanceShortCodes]int
+	DistCache        [4]int
 	SavedDistCache   [4]int
 	LastBytes        uint16
 	LastBytesBits    byte

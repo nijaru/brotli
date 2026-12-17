@@ -59,11 +59,6 @@ func (h *hashComposite) StitchToPreviousBlock(
 	h.hb.StitchToPreviousBlock(num_bytes, position, ringbuffer, ring_buffer_mask)
 }
 
-func (h *hashComposite) PrepareDistanceCache(distance_cache []int) {
-	h.ha.PrepareDistanceCache(distance_cache)
-	h.hb.PrepareDistanceCache(distance_cache)
-}
-
 func (h *hashComposite) FindLongestMatch(
 	dictionary *common.EncoderDictionary,
 	data []byte,

@@ -217,7 +217,3 @@ func (*H10) FindLongestMatch(
 ) {
 	panic("unimplemented")
 }
-
-func (*H10) PrepareDistanceCache(distance_cache []int) {
-	panic("unimplemented")
-}

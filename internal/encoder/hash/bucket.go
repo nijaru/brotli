@@ -125,14 +125,26 @@ func (h *bucketHasher[W]) StitchToPreviousBlock(size, pos uint, data []byte, mas
 	}
 }
 
-func (h *bucketHasher[W]) PrepareDistanceCache(cache []int) {
-	prepareDistanceCache(cache, h.params.Num_last_distances_to_check)
+// Check the four real cache entries first. Each further group covers
+// the six offsets around one entry; materialize it only if the prefix
+// filter finds a possible match. Keep code order for scoring ties.
+func checkRecent(data []byte, mask uint, cache []int, count int, pos, maxLen, maxBack, best uint, out *SearchResult) uint {
+	best = checkGroup(data, mask, cache[:min(count, 4)], 0, pos, maxLen, maxBack, best, out)
+	for start := 4; start < count && best < maxLen; start += 6 {
+		base := cache[(start-4)/6]
+		if common.NearPair(data, pos, mask, base) {
+			offsets := [6]int{base - 1, base + 1, base - 2, base + 2, base - 3, base + 3}
+			best = checkGroup(data, mask, offsets[:], start, pos, maxLen, maxBack, best, out)
+		}
+	}
+	return best
 }
 
-func checkRecent(data []byte, mask uint, cache []int, pos, maxLen, maxBack, bestLen uint, out *SearchResult) uint {
+func checkGroup(data []byte, mask uint, cache []int, start int, pos, maxLen, maxBack, bestLen uint, out *SearchResult) uint {
 	cur := pos & mask
 	// Recent distances have cheaper codes, so even a two-byte match can win.
 	for i, d := range cache {
+		code := start + i
 		distance := uint(d)
 		if bestLen >= maxLen {
 			break
@@ -145,12 +157,12 @@ func checkRecent(data []byte, mask uint, cache []int, pos, maxLen, maxBack, best
 			continue
 		}
 		n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
-		if n < 3 && !(n == 2 && i < 2) {
+		if n < 3 && !(n == 2 && code < 2) {
 			continue
 		}
 		score := backwardReferenceScoreUsingLastDistance(n)
-		if i != 0 {
-			score -= backwardReferencePenaltyUsingLastDistance(uint(i))
+		if code != 0 {
+			score -= backwardReferencePenaltyUsingLastDistance(uint(code))
 		}
 		if score > out.Score {
 			bestLen = n
@@ -168,7 +180,7 @@ func (h *bucketHasher[W]) FindLongestMatch(dict *common.EncoderDictionary, data 
 	initialScore, bestLen := out.Score, out.Len
 	out.Len, out.Len_code_delta = 0, 0
 
-	bestLen = checkRecent(data, mask, cache[:h.params.Num_last_distances_to_check], pos, maxLen, maxBack, bestLen, out)
+	bestLen = checkRecent(data, mask, cache, h.params.Num_last_distances_to_check, pos, maxLen, maxBack, bestLen, out)
 
 	key := h.key(data[cur:])
 	bucket := h.buckets[key<<h.blockBits:]

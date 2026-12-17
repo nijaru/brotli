@@ -23,7 +23,6 @@ type phraseIndex[P position, R positionRow[P]] struct {
 func (*phraseIndex[P, R]) HashTypeLength() uint             { return 5 }
 func (*phraseIndex[P, R]) StoreLookahead() uint             { return 5 }
 func (*phraseIndex[P, R]) Initialize(*common.EncoderParams) {}
-func (*phraseIndex[P, R]) PrepareDistanceCache([]int)       {} // Only the four base distances.
 
 func (h *phraseIndex[P, R]) Prepare(oneShot bool, size uint, _ []byte) {
 	bits := 15
@@ -96,7 +95,7 @@ func (h *phraseIndex[P, R]) FindLongestMatch(dict *common.EncoderDictionary, dat
 	a, b := h.keys(data[cur:])
 	last := h.short[a]
 	h.short[a] = P(pos + 1) // Zero marks an unused slot.
-	best := checkRecent(data, mask, cache[:4], pos, maxLen, maxBack, 0, out)
+	best := checkGroup(data, mask, cache[:4], 0, pos, maxLen, maxBack, 0, out)
 	if best < 5 && last != 0 {
 		prev := uint(last - 1)
 		distance := pos - prev

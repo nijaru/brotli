@@ -89,6 +89,35 @@ func TestLiteralScanHistory(t *testing.T) {
 	}
 }
 
+func TestRecentGroups(t *testing.T) {
+	// Compare filtered probes against a fully expanded, unfiltered cache.
+	// Include wraparound, invalid offsets and equal-length scoring ties.
+	rng := rand.New(rand.NewSource(52))
+	const mask = 127
+	var data [mask + 1 + 16]byte
+	for trial := range 10000 {
+		alphabet := 1 << rng.Intn(9)
+		for i := range data[:mask+1] {
+			data[i] = byte(rng.Intn(alphabet))
+		}
+		copy(data[mask+1:], data[:16])
+		pos := uint(rng.Intn(256))
+		limit := uint(2 + rng.Intn(15))
+		back := min(pos, uint(rng.Intn(128)))
+		best := uint(rng.Intn(int(limit)))
+		a, b := 1+rng.Intn(130), 1+rng.Intn(130)
+		expanded := [16]int{a, b, 4, 11, a - 1, a + 1, a - 2, a + 2, a - 3, a + 3, b - 1, b + 1, b - 2, b + 2, b - 3, b + 3}
+		for _, count := range []int{4, 10, 16} {
+			var got, want SearchResult
+			n := checkRecent(data[:], mask, expanded[:4:4], count, pos, limit, back, best, &got)
+			m := checkGroup(data[:], mask, expanded[:count], 0, pos, limit, back, best, &want)
+			if n != m || got != want {
+				t.Fatalf("trial %d count %d: got %+v (%d), want %+v (%d)", trial, count, got, n, want, m)
+			}
+		}
+	}
+}
+
 func TestBucketSearchImprovesMatch(t *testing.T) {
 	// The newest candidate matches four bytes, the next eight, and the
 	// oldest twelve. Each improvement moves the probe to a different byte.

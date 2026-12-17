@@ -37,18 +37,15 @@ func shortMatches(out *[common.NumDistanceShortCodes]shortMatch, cache [4]int, d
 	}
 	n := 0
 	for code := 0; code < common.NumDistanceShortCodes; code++ {
-		base := cache[shortBase[code]]
-		// Each group of six probes covers ±1..3 around a cached distance.
-		// Reject the whole group if no two-byte prefix can match. At a
-		// ring boundary, fall back to individual masked probes.
 		if code == 4 || code == 10 {
+			base := cache[(code-4)/6]
 			p := (pos - uint(base) - 3) & mask
-			if p+7 <= mask && p+7 < uint(len(data)) && !nearPair(binary.LittleEndian.Uint64(data[p:]), data[cur], data[cur+1]) {
+			if p+7 <= mask && p+7 < uint(len(data)) && !common.PairMayMatch(binary.LittleEndian.Uint64(data[p:]), data[cur], data[cur+1]) {
 				code += 5
 				continue
 			}
 		}
-		distance := uint(base + int(shortDelta[code]))
+		distance := common.ShortDistance(cache[:], code)
 		if distance-1 >= maxDistance {
 			continue
 		}
@@ -67,23 +64,6 @@ func shortMatches(out *[common.NumDistanceShortCodes]shortMatch, cache [4]int, d
 		}
 	}
 	return n
-}
-
-var shortBase = [16]byte{0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1}
-var shortDelta = [16]int8{0, 0, 0, 0, -1, 1, -2, 2, -3, 3, -1, 1, -2, 2, -3, 3}
-
-// nearPair tests the seven overlapping pairs in a little-endian word,
-// excluding the center pair already checked by a direct distance code.
-// Borrow across byte lanes can add false positives, never false negatives.
-func nearPair(word uint64, a, b byte) bool {
-	const ones = 0x0101010101010101
-	const highs = ones * 128
-	x := word ^ uint64(a)*ones
-	y := word ^ uint64(b)*ones
-	first := (x - ones) &^ x & highs
-	second := (y - ones) &^ y & highs
-	const center = 0x80 << (3 * 8)
-	return first&(second>>8)&^center != 0
 }
 
 func initZopfliNodes(array []zopfliNode, length uint) {

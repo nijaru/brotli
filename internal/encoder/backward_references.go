@@ -77,7 +77,6 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 	h := s.Hasher_
 	p := &s.Params
 	cache := s.DistCache[:]
-	h.PrepareDistanceCache(cache)
 	current, ahead := &s.candidates[0], &s.candidates[1]
 	window := common.MaxBackwardLimit(p.Lgwin)
 	end := pos + size
@@ -163,7 +162,6 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 		code := computeDistanceCode(distance, maxBack, cache)
 		if distance <= maxBack && code != 0 {
 			cache[3], cache[2], cache[1], cache[0] = cache[2], cache[1], cache[0], int(distance)
-			h.PrepareDistanceCache(cache)
 		}
 		if len(s.Commands) == cap(s.Commands) {
 			s.growLazyCommands(len(s.Commands)-initial, size, end-pos-length)

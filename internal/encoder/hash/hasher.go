@@ -26,7 +26,6 @@ type Handle interface {
 	StitchToPreviousBlock(num_bytes uint, position uint, ringbuffer []byte, ringbuffer_mask uint)
 	HashTypeLength() uint
 	StoreLookahead() uint
-	PrepareDistanceCache(distance_cache []int)
 	FindLongestMatch(
 		dictionary *common.EncoderDictionary,
 		data []byte,
@@ -65,27 +64,6 @@ const (
 func hash14(data []byte) uint32 {
 	var h uint32 = binary.LittleEndian.Uint32(data) * KHashMul32
 	return h >> (32 - 14)
-}
-
-func prepareDistanceCache(distance_cache []int, num_distances int) {
-	if num_distances > 4 {
-		var last_distance int = distance_cache[0]
-		distance_cache[4] = last_distance - 1
-		distance_cache[5] = last_distance + 1
-		distance_cache[6] = last_distance - 2
-		distance_cache[7] = last_distance + 2
-		distance_cache[8] = last_distance - 3
-		distance_cache[9] = last_distance + 3
-		if num_distances > 10 {
-			var next_last_distance int = distance_cache[1]
-			distance_cache[10] = next_last_distance - 1
-			distance_cache[11] = next_last_distance + 1
-			distance_cache[12] = next_last_distance - 2
-			distance_cache[13] = next_last_distance + 2
-			distance_cache[14] = next_last_distance - 3
-			distance_cache[15] = next_last_distance + 3
-		}
-	}
 }
 
 const (

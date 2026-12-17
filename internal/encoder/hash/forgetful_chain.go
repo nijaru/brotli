@@ -244,18 +244,10 @@ func (h *hashForgetfulChain) StitchToPreviousBlock(
 	}
 }
 
-func (h *hashForgetfulChain) PrepareDistanceCache(distance_cache []int) {
-	prepareDistanceCache(distance_cache, h.numLastDistancesToCheck)
-}
-
 /*
 Find a longest backward match of &data[cur_ix] up to the length of
 
 	max_length and stores the position cur_ix in the hash table.
-
-	REQUIRES: PrepareDistanceCachehashForgetfulChain must be invoked for current distance cache
-	          values; if this method is invoked repeatedly with the same distance
-	          cache values, it is enough to invoke PrepareDistanceCachehashForgetfulChain once.
 
 	Does not look for matches longer than max_length.
 	Does not look for matches further away than max_backward.
@@ -287,7 +279,7 @@ func (h *hashForgetfulChain) FindLongestMatch(
 
 	/* Try last distance first. */
 	for i := 0; i < h.numLastDistancesToCheck; i++ {
-		var backward uint = uint(distance_cache[i])
+		var backward uint = common.ShortDistance(distance_cache, i)
 		var prev_ix uint = (cur_ix - backward)
 
 		/* For distance code 0 we want to consider 2-byte matches. */
