@@ -21,9 +21,42 @@ const maxEffectiveDistanceAlphabetSize = 544
 
 const kInfinity float32 = 1.7e38 /* ~= 2 ^ 127 */
 
-var kDistanceCacheIndex = []uint32{0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1}
+// shortMatch records only improvements in short-code order. A start with
+// the same distance cache can reuse the search, but not the command costs.
+type shortMatch struct {
+	distance, length, code uint
+}
 
-var kDistanceCacheOffset = []int{0, 0, 0, 0, -1, 1, -2, 2, -3, 3, -1, 1, -2, 2, -3, 3}
+func shortMatches(out *[common.NumDistanceShortCodes]shortMatch, cache [4]int, data []byte, pos, mask, maxDistance, best, limit uint) int {
+	a, b := cache[0], cache[1]
+	distances := [common.NumDistanceShortCodes]int{
+		a, b, cache[2], cache[3],
+		a - 1, a + 1, a - 2, a + 2, a - 3, a + 3,
+		b - 1, b + 1, b - 2, b + 2, b - 3, b + 3,
+	}
+	cur := pos & mask
+	n := 0
+	for code, d := range distances {
+		if best >= limit || cur+best > mask {
+			break
+		}
+		distance := uint(d)
+		if distance-1 >= maxDistance {
+			continue
+		}
+		prev := (pos - distance) & mask
+		if prev+best > mask || data[prev+best] != data[cur+best] {
+			continue
+		}
+		length := common.FindMatchLengthWithLimit(data[prev:], data[cur:], limit)
+		if length > best {
+			out[n] = shortMatch{distance, length, uint(code)}
+			n++
+			best = length
+		}
+	}
+	return n
+}
 
 func initZopfliNodes(array []zopfliNode, length uint) {
 	var stub zopfliNode
@@ -451,7 +484,19 @@ func evaluateNode(
 	}
 }
 
-/* Returns longest copy length. */
+// Normal distances never use an implicit last-distance command. Index
+// directly by the two length codes instead of recombining them per edge.
+var explicitCommands = func() [24][24]uint16 {
+	var table [24][24]uint16
+	for i := range table {
+		for j := range table[i] {
+			table[i][j] = CombineLengthCodes(uint16(i), uint16(j), false)
+		}
+	}
+	return table
+}()
+
+// updateNodes returns the longest copy that improved a destination cost.
 func updateNodes(
 	num_bytes uint,
 	block_start uint,
@@ -461,14 +506,12 @@ func updateNodes(
 	params *common.EncoderParams,
 	max_backward_limit uint,
 	starting_dist_cache []int,
-	num_matches uint,
 	matches []BackwardMatch,
 	model *zopfliCostModel,
 	queue *startPosQueue,
 	nodes []zopfliNode,
 ) uint {
 	var cur_ix uint = block_start + pos
-	var cur_ix_masked uint = cur_ix & ringbuffer_mask
 	var max_distance uint = min(cur_ix, max_backward_limit)
 	var max_len uint = num_bytes - pos
 	var max_zopfli_len uint = maxZopfliLen(params)
@@ -496,70 +539,38 @@ func updateNodes(
 
 	/* Go over the command starting positions in order of increasing cost
 	   difference. */
+	var cached [4]int
+	var short [common.NumDistanceShortCodes]shortMatch
+	var count int
 	for k = 0; k < max_iters && k < startPosQueueSize(queue); k++ {
 		var posdata *posData = startPosQueueAt(queue, k)
 		var start uint = posdata.pos
 		var inscode uint16 = GetInsertLengthCode(pos - start)
 		var start_costdiff float32 = posdata.costdiff
 		var base_cost float32 = start_costdiff + float32(GetInsertExtra(inscode)) + zopfliCostModelGetLiteralCosts(model, 0, pos)
-		var best_len uint = min_len - 1
-		var j uint = 0
-		/* Look for last distance matches using the distance cache from this
-		   starting position. */
-		for ; j < common.NumDistanceShortCodes && best_len < max_len; j++ {
-			var idx uint = uint(kDistanceCacheIndex[j])
-			var backward uint = uint(posdata.distance_cache[idx] + kDistanceCacheOffset[j])
-			var prev_ix uint = cur_ix - backward
-			var len uint = 0
-			var continuation byte = ringbuffer[cur_ix_masked+best_len]
-			if cur_ix_masked+best_len > ringbuffer_mask {
-				break
-			}
-
-			if backward > max_distance+gap {
-				/* Word dictionary -> ignore. */
-				continue
-			}
-
-			if backward <= max_distance {
-				/* Regular backward reference. */
-				if prev_ix >= cur_ix {
-					continue
+		if k == 0 || cached != posdata.distance_cache {
+			cached = posdata.distance_cache
+			count = shortMatches(&short, cached, ringbuffer, cur_ix, ringbuffer_mask, max_distance, min_len-1, max_len)
+		}
+		next := min_len
+		for _, match := range short[:count] {
+			distCost := base_cost + zopfliCostModelGetDistanceCost(model, match.code)
+			for next <= match.length {
+				copycode := GetCopyLengthCode(next)
+				cmdcode := CombineLengthCodes(inscode, copycode, match.code == 0)
+				tmp := distCost
+				if cmdcode < 128 {
+					tmp = base_cost
 				}
-
-				prev_ix &= ringbuffer_mask
-				if prev_ix+best_len > ringbuffer_mask ||
-					continuation != ringbuffer[prev_ix+best_len] {
-					continue
-				}
-
-				len = common.FindMatchLengthWithLimit(
-					ringbuffer[prev_ix:],
-					ringbuffer[cur_ix_masked:],
-					max_len,
-				)
-			} else {
-				continue
-			}
-			{
-				var dist_cost float32 = base_cost + zopfliCostModelGetDistanceCost(model, j)
-				var l uint
-				for l = best_len + 1; l <= len; l++ {
-					var copycode uint16 = GetCopyLengthCode(l)
-					var cmdcode uint16 = CombineLengthCodes(inscode, copycode, j == 0)
-					var tmp float32
-					if cmdcode < 128 {
-						tmp = base_cost
-					} else {
-						tmp = dist_cost
+				cost := tmp + float32(GetCopyExtra(copycode)) + zopfliCostModelGetCommandCost(model, cmdcode)
+				// Lengths in one prefix bucket have identical cost. Relax
+				// every destination but price the bucket only once.
+				end := min(match.length, uint(GetCopyBase(copycode))+(1<<GetCopyExtra(copycode))-1)
+				for ; next <= end; next++ {
+					if cost < nodes[pos+next].u.cost {
+						updateZopfliNode(nodes, pos, start, next, next, match.distance, match.code+1, cost)
+						result = max(result, next)
 					}
-					var cost float32 = tmp + float32(GetCopyExtra(copycode)) + zopfliCostModelGetCommandCost(model, cmdcode)
-					if cost < nodes[pos+l].u.cost {
-						updateZopfliNode(nodes, pos, start, l, l, backward, j+1, cost)
-						result = max(result, l)
-					}
-
-					best_len = l
 				}
 			}
 		}
@@ -570,73 +581,41 @@ func updateNodes(
 		if k >= 2 {
 			continue
 		}
-		{
-			/* Loop through all possible copy lengths at this position. */
-			var len uint = min_len
-			for j = 0; j < num_matches; j++ {
-				var match BackwardMatch = matches[j]
-				var dist uint = uint(match.Distance)
-				var dictionary_start uint = min(block_start+pos, max_backward_limit)
-				var is_dictionary_match bool = (dist > dictionary_start+gap)
-				if is_dictionary_match && dist > params.Dist.Max_distance {
-					continue
+		next = min_len
+		for _, match := range matches {
+			length := BackwardMatchLength(match)
+			if length < next {
+				continue
+			}
+			dist := uint(match.Distance)
+			dictionary := dist > max_distance
+			if dictionary && (dist > params.Dist.Max_distance || length > max_len) {
+				continue
+			}
+
+			var symbol uint16
+			var extra uint32
+			common.PrefixEncodeCopyDistance(dist+common.NumDistanceShortCodes-1,
+				uint(params.Dist.Num_direct_distance_codes), uint(params.Dist.Distance_postfix_bits),
+				&symbol, &extra)
+			distCost := base_cost + float32(symbol>>10) + zopfliCostModelGetDistanceCost(model, uint(symbol&0x3ff))
+
+			// A dictionary transform can change the length encoded in
+			// the command. Only its full output is a legal destination.
+			if dictionary || length > max_zopfli_len {
+				next = length
+			}
+			for ; next <= length; next++ {
+				encoded := next
+				if dictionary {
+					encoded = BackwardMatchLengthCode(match)
 				}
-				var dist_code uint = dist + common.NumDistanceShortCodes - 1
-				var dist_symbol uint16
-				var distextra uint32
-				var distnumextra uint32
-				var dist_cost float32
-				var max_match_len uint
-				/* We already tried all possible last distance matches, so we can use
-				   normal distance code here. */
-				common.PrefixEncodeCopyDistance(
-					dist_code,
-					uint(params.Dist.Num_direct_distance_codes),
-					uint(params.Dist.Distance_postfix_bits),
-					&dist_symbol,
-					&distextra,
-				)
-
-				distnumextra = uint32(dist_symbol) >> 10
-				dist_cost = base_cost + float32(
-					distnumextra,
-				) + zopfliCostModelGetDistanceCost(
-					model,
-					uint(dist_symbol)&0x3FF,
-				)
-
-				/* Try all copy lengths up until the maximum copy length corresponding
-				   to this distance. If the distance refers to the static dictionary, or
-				   the maximum length is long enough, try only one maximum length. */
-				max_match_len = BackwardMatchLength(match)
-
-				/* For dictionary matches, skip if the output length would exceed
-				   the remaining metablock space. The decoder uses the output length
-				   for metablock accounting, so overflows cannot be tolerated. */
-				if is_dictionary_match && max_match_len > max_len {
-					continue
-				}
-
-				if len < max_match_len && (is_dictionary_match || max_match_len > max_zopfli_len) {
-					len = max_match_len
-				}
-
-				for ; len <= max_match_len; len++ {
-					var len_code uint
-					if is_dictionary_match {
-						len_code = BackwardMatchLengthCode(match)
-					} else {
-						len_code = len
-					}
-					var copycode uint16 = GetCopyLengthCode(len_code)
-					var cmdcode uint16 = CombineLengthCodes(inscode, copycode, false)
-					var cost float32 = dist_cost + float32(GetCopyExtra(copycode)) + zopfliCostModelGetCommandCost(model, cmdcode)
-					if cost < nodes[pos+len].u.cost {
-						updateZopfliNode(nodes, pos, start, uint(len), len_code, dist, 0, cost)
-						if len > result {
-							result = len
-						}
-					}
+				copyCode := GetCopyLengthCode(encoded)
+				command := explicitCommands[inscode][copyCode]
+				cost := distCost + float32(GetCopyExtra(copyCode)) + zopfliCostModelGetCommandCost(model, command)
+				if cost < nodes[pos+next].u.cost {
+					updateZopfliNode(nodes, pos, start, next, encoded, dist, 0, cost)
+					result = max(result, next)
 				}
 			}
 		}
@@ -742,7 +721,7 @@ func zopfliIterate(
 	nodes[0].u.cost = 0
 	initStartPosQueue(&queue)
 	for i = 0; i+3 < num_bytes; i++ {
-		var skip uint = updateNodes(num_bytes, position, i, ringbuffer, ringbuffer_mask, params, max_backward_limit, dist_cache, uint(num_matches[i]), matches[cur_match_pos:], model, &queue, nodes)
+		var skip uint = updateNodes(num_bytes, position, i, ringbuffer, ringbuffer_mask, params, max_backward_limit, dist_cache, matches[cur_match_pos:][:num_matches[i]], model, &queue, nodes)
 		if skip < LongCopyQuickStep {
 			skip = 0
 		}
@@ -849,8 +828,7 @@ func zopfliComputeShortestPath(
 			params,
 			max_backward_limit,
 			dist_cache,
-			num_matches,
-			matches[:],
+			matches[:num_matches],
 			&model,
 			&queue,
 			nodes,
