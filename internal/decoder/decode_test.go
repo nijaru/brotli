@@ -96,3 +96,33 @@ func TestBlockSwitchErrorPropagates(t *testing.T) {
 		}
 	}
 }
+
+func TestFastCommandTable(t *testing.T) {
+	tree := make([]common.HuffmanCode, 256)
+	for i := range tree {
+		tree[i] = common.HuffmanCode{Bits: 8, Value: uint16(i)}
+	}
+	input := make([]byte, 64)
+	for i := range input {
+		input[i] = byte(i*37 + 11)
+	}
+	var fast Reader
+	fast.setCommandTree(tree)
+	fast.dist_contextMapSlice = []byte{0, 1, 2, 3}
+	slow := fast
+	slow.fastCmd = [256]commandEntry{}
+	for code := range 256 {
+		for bitPos := range uint32(8) {
+			val := (uint64(code) | 0xf68a97bd3512ce00) << bitPos
+			a := common.BitReader{Val: val, BitPos: bitPos, Input: input, InputLen: uint(len(input))}
+			b := a
+			var got, want int
+			readCommand(&fast, &a, &got)
+			readCommand(&slow, &b, &want)
+			if got != want || fast.copyLength != slow.copyLength || fast.distanceCode != slow.distanceCode ||
+				a.BytePos*8+uint(a.BitPos) != b.BytePos*8+uint(b.BitPos) {
+				t.Fatalf("code %d bit %d: fast %d/%d, slow %d/%d", code, bitPos, got, fast.copyLength, want, slow.copyLength)
+			}
+		}
+	}
+}

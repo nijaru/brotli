@@ -1276,7 +1276,7 @@ func (s *Reader) switchBlock(safe, alphabet int) int {
 	case 0:
 		prepareLiteralDecoding(s)
 	case 1:
-		s.htreeCommand = s.insertCopyHGroup.HTrees[s.blockTypeRb[3]]
+		s.setCommandTree(s.insertCopyHGroup.HTrees[s.blockTypeRb[3]])
 	case 2:
 		s.dist_contextMapSlice = s.distContextMap[s.blockTypeRb[5]<<common.DistanceContextBits:]
 		s.distHtreeIndex = s.dist_contextMapSlice[s.distanceContext]
@@ -1585,15 +1585,6 @@ func safeReadBitsMaybeZero(br *common.BitReader, n_bits uint32, val *uint32) boo
 	}
 }
 
-// Read the Huffman symbol and return the remaining bits in the same
-// window. There are at least 32 bits before the (at most 15-bit) code.
-func readPrefix(table []common.HuffmanCode, br *common.BitReader) (uint16, uint32) {
-	bits := br.Get16BitsUnmasked()
-	value, n := lookupSymbol(bits, table)
-	br.DropBits(n)
-	return value, bits >> n
-}
-
 // Direct and short distances need no extra bits. All other codes
 // represent a base plus a variable-width offset with fixed low bits.
 func (s *Reader) distancePrefix(code int) (int, uint32) {
@@ -1609,7 +1600,9 @@ func (s *Reader) distancePrefix(code int) (int, uint32) {
 }
 
 func readDistance(s *Reader, br *common.BitReader) {
-	symbol, bits := readPrefix(s.distanceHGroup.HTrees[s.distHtreeIndex], br)
+	bits := br.Get16BitsUnmasked()
+	symbol, depth := lookupSymbol(bits, s.distanceHGroup.HTrees[s.distHtreeIndex])
+	br.DropBits(uint32(depth))
 	s.blockLength[2]--
 	s.distanceContext = 0
 	if symbol < common.NumDistanceShortCodes {
@@ -1618,13 +1611,14 @@ func readDistance(s *Reader, br *common.BitReader) {
 		return
 	}
 	base, n := s.distancePrefix(int(symbol))
+	rest := bits >> depth
 	if n <= 17 {
 		br.DropBits(n)
-		bits &= common.BitMask(n)
+		rest &= common.BitMask(n)
 	} else {
-		bits = br.ReadBits(n)
+		rest = br.ReadBits(n)
 	}
-	s.distanceCode = base + (int(bits) << s.distancePostfixBits)
+	s.distanceCode = base + (int(rest) << s.distancePostfixBits)
 }
 
 func safeReadDistance(s *Reader, br *common.BitReader) bool {
@@ -1651,14 +1645,43 @@ func safeReadDistance(s *Reader, br *common.BitReader) bool {
 	return true
 }
 
+type commandEntry struct {
+	cmd                     common.CommandPrefix
+	depth, copyShift, total byte
+}
+
+func (s *Reader) setCommandTree(table []common.HuffmanCode) {
+	s.htreeCommand = table
+	for i := range s.fastCmd {
+		if i >= len(table) || table[i].Bits == 0 || table[i].Bits > 8 {
+			s.fastCmd[i] = commandEntry{}
+			continue
+		}
+		e := table[i]
+		cmd := common.CommandPrefixes[e.Value]
+		copyShift := e.Bits + cmd.InsertLenExtraBits
+		s.fastCmd[i] = commandEntry{cmd, e.Bits, copyShift, copyShift + cmd.CopyLenExtraBits}
+	}
+}
+
 func readCommand(s *Reader, br *common.BitReader, insert *int) {
-	code, bits := readPrefix(s.htreeCommand, br)
+	bits := br.Get16BitsUnmasked()
+	if e := &s.fastCmd[byte(bits)]; e.total != 0 && e.total <= 32 {
+		br.DropBits(uint32(e.total))
+		s.applyCommand(e.cmd,
+			(bits>>e.depth)&common.BitMask(uint32(e.cmd.InsertLenExtraBits)),
+			(bits>>e.copyShift)&common.BitMask(uint32(e.cmd.CopyLenExtraBits)), insert)
+		return
+	}
+	code, depth := lookupSymbol(bits, s.htreeCommand)
+	br.DropBits(uint32(depth))
 	cmd := common.CommandPrefixes[code]
 	ni, nc := uint32(cmd.InsertLenExtraBits), uint32(cmd.CopyLenExtraBits)
 	n := ni + nc
 	if n <= 17 {
 		br.DropBits(n)
-		s.applyCommand(cmd, bits&common.BitMask(ni), (bits>>ni)&common.BitMask(nc), insert)
+		rest := bits >> depth
+		s.applyCommand(cmd, rest&common.BitMask(ni), (rest>>ni)&common.BitMask(nc), insert)
 		return
 	}
 	s.applyCommand(cmd, br.ReadBits(ni), br.ReadBits(nc), insert)
@@ -2510,7 +2533,7 @@ func (s *Reader) decodeMember(out *output) int {
 			if s.loopCounter >= 3 {
 				prepareLiteralDecoding(s)
 				s.dist_contextMapSlice = s.distContextMap
-				s.htreeCommand = []common.HuffmanCode(s.insertCopyHGroup.HTrees[0])
+				s.setCommandTree(s.insertCopyHGroup.HTrees[0])
 				out.prepareHistory(s)
 
 				s.state = stateCommandBegin
