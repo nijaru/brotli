@@ -73,6 +73,62 @@ func BenchmarkFrontier(b *testing.B) {
 	}
 }
 
+// BenchmarkDecodeFrontier uses identical wire bytes and reusable output
+// for both readers. The block case measures the separate slice API.
+func BenchmarkDecodeFrontier(b *testing.B) {
+	inputs := frontierInputs(b)
+	for _, name := range []string{"text", "logs", "random", "runs", "large"} {
+		src := inputs[name]
+		for _, q := range []int{1, 6, 11} {
+			b.Run(fmt.Sprintf("%s/Q%d", name, q), func(b *testing.B) {
+				wire := Encode(nil, src, q)
+				for _, which := range []string{"native", "upstream", "block"} {
+					b.Run(which, func(b *testing.B) {
+						var input bytes.Reader
+						var reader interface {
+							io.Reader
+							Reset(io.Reader) error
+						}
+						switch which {
+						case "native":
+							reader = NewReader(&input)
+						case "upstream":
+							reader = upstream.NewReader(&input)
+						}
+						dst := make([]byte, len(src)+1)
+						decode := func() []byte {
+							if reader == nil {
+								got, err := Decode(dst, wire)
+								if err != nil {
+									b.Fatal(err)
+								}
+								return got
+							}
+							input.Reset(wire)
+							if err := reader.Reset(&input); err != nil {
+								b.Fatal(err)
+							}
+							n, err := io.ReadFull(reader, dst)
+							if err != io.ErrUnexpectedEOF || n != len(src) {
+								b.Fatalf("decoded %d: %v", n, err)
+							}
+							return dst[:n]
+						}
+						if !bytes.Equal(decode(), src) {
+							b.Fatal("decoded data differs")
+						}
+						b.SetBytes(int64(len(src)))
+						b.ReportAllocs()
+						for b.Loop() {
+							decode()
+						}
+					})
+				}
+			})
+		}
+	}
+}
+
 func TestDualIndexInterop(t *testing.T) {
 	inputs := frontierInputs(t)
 	var output bytes.Buffer

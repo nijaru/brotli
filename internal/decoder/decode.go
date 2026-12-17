@@ -354,23 +354,23 @@ func decodeMetaBlockLength(s *Reader, br *common.BitReader) int {
 	}
 }
 
-/*
-Decodes the Huffman code.
-
-	This method doesn't read data from the bit reader, BUT drops the amount of
-	bits that correspond to the decoded symbol.
-	bits MUST contain at least 15 (BROTLI_HUFFMAN_MAX_CODE_LENGTH) valid bits.
-*/
-func decodeSymbol(bits uint32, table []common.HuffmanCode, br *common.BitReader) uint32 {
-	table = table[bits&huffmanTableMask:]
-	if table[0].Bits > huffmanTableBits {
-		var nbits uint32 = uint32(table[0].Bits) - huffmanTableBits
-		br.DropBits(huffmanTableBits)
-		table = table[uint32(table[0].Value)+((bits>>huffmanTableBits)&((uint32(1)<<nbits)-1)):]
+// lookupSymbol needs 15 valid bits. A secondary table's entry stores
+// only the suffix length, so include the consumed root index.
+func lookupSymbol(bits uint32, table []common.HuffmanCode) (uint16, uint32) {
+	index := bits & huffmanTableMask
+	entry := table[index]
+	n := uint32(entry.Bits)
+	if n > huffmanTableBits {
+		entry = table[index+uint32(entry.Value)+((bits&common.BitMask(n))>>huffmanTableBits)]
+		n = huffmanTableBits + uint32(entry.Bits)
 	}
+	return entry.Value, n
+}
 
-	br.DropBits(uint32(table[0].Bits))
-	return uint32(table[0].Value)
+func decodeSymbol(bits uint32, table []common.HuffmanCode, br *common.BitReader) uint32 {
+	value, n := lookupSymbol(bits, table)
+	br.DropBits(n)
+	return uint32(value)
 }
 
 /*
@@ -1483,7 +1483,21 @@ func ensureRingBuffer(s *Reader) bool {
 }
 
 func copyUncompressedBlockToOutput(out *output, s *Reader) int {
-	/* TODO: avoid allocation for single uncompressed block. */
+	// A byte-aligned uncompressed block immediately followed by ISLAST,
+	// ISLASTEMPTY and zero padding needs no history. Leave the marker for
+	// the normal header parser, which also handles concatenated members.
+	br := &s.br
+	n := s.metaBlockRemainingLen
+	if s.ringbufferSize == 0 && br.GetAvailableBits() == 0 &&
+		n <= out.limit-len(out.dst) && br.CheckInputAmount(uint(n+1)) {
+		payload := br.Input[br.BytePos:]
+		if payload[n] == 0x03 {
+			out.dst = append(out.dst, payload[:n]...)
+			br.BytePos += uint(n)
+			s.metaBlockRemainingLen = 0
+			return decoderSuccess
+		}
+	}
 	if !ensureRingBuffer(s) {
 		return decoderErrorAllocRingBuffer1
 	}
@@ -1652,91 +1666,83 @@ func safeReadBitsMaybeZero(br *common.BitReader, n_bits uint32, val *uint32) boo
 	}
 }
 
-/* Precondition: s->distanceCode < 0. */
-func readDistanceInternal(safe int, s *Reader, br *common.BitReader) bool {
-	var distval int
-	var memento common.BitReaderState
-	var distance_tree []common.HuffmanCode = []common.HuffmanCode(s.distanceHGroup.HTrees[s.distHtreeIndex])
-	if safe == 0 {
-		s.distanceCode = int(readSymbol(distance_tree, br))
+// Read the Huffman symbol and return the remaining bits in the same
+// window. There are at least 32 bits before the (at most 15-bit) code.
+func readPrefix(table []common.HuffmanCode, br *common.BitReader) (uint16, uint32) {
+	bits := br.Get16BitsUnmasked()
+	value, n := lookupSymbol(bits, table)
+	br.DropBits(n)
+	return value, bits >> n
+}
+
+// Direct and short distances need no extra bits. All other codes
+// represent a base plus a variable-width offset with fixed low bits.
+func (s *Reader) distancePrefix(code int) (int, uint32) {
+	direct := int(s.numDirectDistanceCodes)
+	if code < direct {
+		return code - common.NumDistanceShortCodes + 1, 0
+	}
+	delta := code - direct
+	group := delta >> s.distancePostfixBits
+	n := uint32(group>>1) + 1
+	base := ((2 + (group & 1)) << n) - 4
+	return direct - common.NumDistanceShortCodes + 1 + (base << s.distancePostfixBits) + (delta & s.distancePostfixMask), n
+}
+
+func readDistance(s *Reader, br *common.BitReader) {
+	symbol, bits := readPrefix(s.distanceHGroup.HTrees[s.distHtreeIndex], br)
+	s.blockLength[2]--
+	s.distanceContext = 0
+	if symbol < common.NumDistanceShortCodes {
+		s.distanceCode = int(symbol)
+		takeDistanceFromRingBuffer(s)
+		return
+	}
+	base, n := s.distancePrefix(int(symbol))
+	if n <= 17 {
+		br.DropBits(n)
+		bits &= common.BitMask(n)
 	} else {
-		var code uint32
-		br.SaveState(&memento)
-		if !safeReadSymbol(distance_tree, br, &code) {
+		bits = br.ReadBits(n)
+	}
+	s.distanceCode = base + (int(bits) << s.distancePostfixBits)
+}
+
+func safeReadDistance(s *Reader, br *common.BitReader) bool {
+	var saved common.BitReaderState
+	br.SaveState(&saved)
+	var code, bits uint32
+	if !safeReadSymbol(s.distanceHGroup.HTrees[s.distHtreeIndex], br, &code) {
+		return false
+	}
+	if code < common.NumDistanceShortCodes {
+		s.distanceContext = 0
+		s.distanceCode = int(code)
+		takeDistanceFromRingBuffer(s)
+	} else {
+		base, n := s.distancePrefix(int(code))
+		if !safeReadBitsMaybeZero(br, n, &bits) {
+			br.RestoreState(&saved)
 			return false
 		}
-
-		s.distanceCode = int(code)
+		s.distanceContext = 0
+		s.distanceCode = base + (int(bits) << s.distancePostfixBits)
 	}
-
-	/* Convert the distance code to the actual distance by possibly
-	   looking up past distances from the s->ringbuffer. */
-	s.distanceContext = 0
-
-	if s.distanceCode&^0xF == 0 {
-		takeDistanceFromRingBuffer(s)
-		s.blockLength[2]--
-		return true
-	}
-
-	distval = s.distanceCode - int(s.numDirectDistanceCodes)
-	if distval >= 0 {
-		var nbits uint32
-		var postfix int
-		var offset int
-		if safe == 0 && (s.distancePostfixBits == 0) {
-			nbits = (uint32(distval) >> 1) + 1
-			offset = ((2 + (distval & 1)) << nbits) - 4
-			s.distanceCode = int(s.numDirectDistanceCodes) + offset + int(br.ReadBits(nbits))
-		} else {
-			/* This branch also works well when s->distancePostfixBits == 0. */
-			var bits uint32
-			postfix = distval & s.distancePostfixMask
-			distval >>= s.distancePostfixBits
-			nbits = (uint32(distval) >> 1) + 1
-			if safe != 0 {
-				if !safeReadBitsMaybeZero(br, nbits, &bits) {
-					s.distanceCode = -1 /* Restore precondition. */
-					br.RestoreState(&memento)
-					return false
-				}
-			} else {
-				bits = br.ReadBits(nbits)
-			}
-
-			offset = ((2 + (distval & 1)) << nbits) - 4
-			s.distanceCode = int(s.numDirectDistanceCodes) + ((offset + int(bits)) << s.distancePostfixBits) + postfix
-		}
-	}
-
-	s.distanceCode = s.distanceCode - common.NumDistanceShortCodes + 1
 	s.blockLength[2]--
 	return true
 }
 
-func readDistance(s *Reader, br *common.BitReader) {
-	readDistanceInternal(0, s, br)
-}
-
-func safeReadDistance(s *Reader, br *common.BitReader) bool {
-	return readDistanceInternal(1, s, br)
-}
-
-// The fast path has enough input for the full command. Read both
-// lengths from one bit window unless their extra bits exceed 32.
 func readCommand(s *Reader, br *common.BitReader, insert *int) {
-	cmd := kCmdLut[readSymbol(s.htreeCommand, br)]
+	code, bits := readPrefix(s.htreeCommand, br)
+	cmd := kCmdLut[code]
 	ni, nc := uint32(cmd.InsertLenExtraBits), uint32(cmd.CopyLenExtraBits)
-	var ins, copyExtra uint32
-	if n := ni + nc; n <= 32 {
-		br.FillBitWindow(n)
-		bits := uint32(br.GetBitsUnmasked())
+	n := ni + nc
+	if n <= 17 {
 		br.DropBits(n)
-		ins, copyExtra = bits&common.BitMask(ni), (bits>>ni)&common.BitMask(nc)
-	} else {
-		ins, copyExtra = br.ReadBits(ni), br.ReadBits(nc)
+		s.applyCommand(cmd, bits&common.BitMask(ni), (bits>>ni)&common.BitMask(nc), insert)
+		return
 	}
-	s.applyCommand(cmd, ins, copyExtra, insert)
+	s.applyCommand(cmd, br.ReadBits(ni), br.ReadBits(nc), insert)
 }
 
 func safeReadCommand(s *Reader, br *common.BitReader, insert *int) bool {
@@ -2081,84 +2087,66 @@ CommandPostDecodeLiterals:
 			return decoderErrorFormatDictionary
 		}
 	} else {
-		var src_start int = (pos - s.distanceCode) & mask
-		copy_dst := ringbuffer[pos:]
-		copy_src := ringbuffer[src_start:]
-		var dst_end int = pos + i
-		var src_end int = src_start + i
-
-		/* Update the recent distances cache. */
-		s.distRb[s.distRbIdx&3] = s.distanceCode
-
+		distance := s.distanceCode
+		if distance <= 0 {
+			return decoderErrorFormatDistance
+		}
+		s.distRb[s.distRbIdx&3] = distance
 		s.distRbIdx++
 		s.metaBlockRemainingLen -= i
 
-		/* There are 32+ bytes of slack in the ring-buffer allocation.
-		   Also, we have 16 short codes, that make these 16 bytes irrelevant
-		   in the ring-buffer. Let's copy over them as a first guess. */
-		copy(copy_dst, copy_src[:16])
-
-		if src_end > pos && dst_end > src_start {
-			/* Regions intersect. */
+		// Most matches are short, contiguous and non-repeating. The ring
+		// has write-ahead slack, so these copies can use fixed-width loads.
+		if i > distance || distance > pos || pos+i >= rSize {
 			goto CommandPostWrapCopy
 		}
-
-		if dst_end >= rSize || src_end >= rSize {
-			/* At least one region wraps. */
-			goto CommandPostWrapCopy
-		}
-
-		pos += i
+		src := pos - distance
+		copy(ringbuffer[pos:], ringbuffer[src:src+16])
 		if i > 16 {
-			if i > 32 {
-				copy(copy_dst[16:], copy_src[16:][:uint(i-16)])
-			} else {
-				/* This branch covers about 45% cases.
-				   Fixed size short copy allows more compiler optimizations. */
-				copy(copy_dst[16:], copy_src[16:][:16])
-			}
+			copy(ringbuffer[pos+16:], ringbuffer[src+16:src+max(i, 32)])
 		}
+		pos += i
 	}
 
+CommandDone:
 	if s.metaBlockRemainingLen <= 0 {
-		/* Next metablock, if any. */
 		s.state = stateMetablockDone
-
 		goto saveStateAndReturn
-	} else {
-		goto CommandBegin
 	}
+	goto CommandBegin
+
 CommandPostWrapCopy:
 	{
-		var wrap_guard int = rSize - pos
-		for {
-			i--
-			if i < 0 {
-				break
-			}
-			ringbuffer[pos] = ringbuffer[(pos-s.distanceCode)&mask]
-			pos++
-			wrap_guard--
-			if wrap_guard == 0 {
-				s.state = stateCommandPostWrite2
-				goto saveStateAndReturn
-			}
+		n := min(i, rSize-pos)
+		copyHistory(ringbuffer[:rSize], pos, s.distanceCode, n)
+		pos += n
+		i -= n
+		if pos == rSize && n != 0 {
+			s.state = stateCommandPostWrite2
+			goto saveStateAndReturn
 		}
-	}
-
-	if s.metaBlockRemainingLen <= 0 {
-		/* Next metablock, if any. */
-		s.state = stateMetablockDone
-
-		goto saveStateAndReturn
-	} else {
-		goto CommandBegin
+		goto CommandDone
 	}
 
 saveStateAndReturn:
 	s.pos = pos
 	s.loopCounter = i
 	return result
+}
+
+// copyHistory expands one contiguous destination span. The first period
+// comes from history and can straddle the ring boundary. Each subsequent
+// copy doubles the initialized prefix, including for distance-one runs.
+func copyHistory(ring []byte, pos, distance, n int) {
+	dst := ring[pos : pos+n]
+	src := (pos - distance) & (len(ring) - 1)
+	seed := min(distance, n)
+	if first := copy(dst[:seed], ring[src:]); first < seed {
+		copy(dst[first:seed], ring[:seed-first])
+	}
+	for filled := seed; filled < n; {
+		filled += copy(dst[filled:], dst[:filled])
+	}
 }
 
 func processCommands(s *Reader) int {
