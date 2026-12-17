@@ -29,10 +29,14 @@ func (h *phraseIndex[P, R]) Prepare(oneShot bool, size uint, _ []byte) {
 	if h.layout == layoutFast {
 		bits = 16
 	}
-	if oneShot && size <= 1<<15 {
-		bits = 12
-		if size <= 1<<12 {
+	if oneShot {
+		switch {
+		case size <= 1<<12:
 			bits = 10
+		case size <= 1<<15:
+			bits = 12
+		case size <= 1<<16:
+			bits = 13
 		}
 	}
 	h.shift = uint(32 - bits)
