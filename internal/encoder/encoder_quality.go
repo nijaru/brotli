@@ -35,10 +35,6 @@ func maxZopfliLen(params *common.EncoderParams) uint {
 }
 
 func maxMetablockSize(params *common.EncoderParams) uint {
-	bits := min(computeRbBits(params), MaxInputBlockBits)
+	bits := min(common.ComputeRbBits(params), MaxInputBlockBits)
 	return uint(1) << uint(bits)
-}
-
-func computeRbBits(params *common.EncoderParams) int {
-	return 1 + max(int(params.Lgwin), params.Lgblock)
 }

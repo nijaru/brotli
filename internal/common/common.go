@@ -24,7 +24,6 @@ func GetDictionary() *tables.Dictionary {
 	return tables.GetDictionary()
 }
 
-
 /* Copyright 2017 Google Inc. All Rights Reserved.
 
    Distributed under MIT license.
@@ -179,11 +178,9 @@ var BlockLengthPrefixCode = [NumBlockLenSymbols]PrefixCodeRange{
 }
 
 func ComputeRbBits(params *EncoderParams) int {
-	window_bits := int(params.Lgwin)
-	if params.Large_window && window_bits > 24 {
-		window_bits = 24
-	}
-	return window_bits
+	// An input block is loaded before parsing. Its bytes must not
+	// overwrite history still reachable from the start of the block.
+	return 1 + max(int(params.Lgwin), params.Lgblock)
 }
 
 const HqZopflificationQuality = 10
