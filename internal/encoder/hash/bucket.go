@@ -142,18 +142,19 @@ func checkRecent(data []byte, mask uint, cache []int, count int, pos, maxLen, ma
 
 func checkGroup(data []byte, mask uint, cache []int, start int, pos, maxLen, maxBack, bestLen uint, out *SearchResult) uint {
 	cur := pos & mask
+	if bestLen >= maxLen || cur+bestLen > mask {
+		return bestLen
+	}
+	probe := data[cur+bestLen]
 	// Recent distances have cheaper codes, so even a two-byte match can win.
 	for i, d := range cache {
 		code := start + i
 		distance := uint(d)
-		if bestLen >= maxLen {
-			break
-		}
 		if distance == 0 || distance > pos || distance > maxBack {
 			continue
 		}
 		prev := (pos - distance) & mask
-		if cur+bestLen > mask || prev+bestLen > mask || data[cur+bestLen] != data[prev+bestLen] {
+		if prev+bestLen > mask || data[prev+bestLen] != probe {
 			continue
 		}
 		n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
@@ -167,6 +168,10 @@ func checkGroup(data []byte, mask uint, cache []int, start int, pos, maxLen, max
 		if score > out.Score {
 			bestLen = n
 			out.Len, out.Distance, out.Score = n, distance, score
+			if bestLen >= maxLen || cur+bestLen > mask {
+				return bestLen
+			}
+			probe = data[cur+bestLen]
 		}
 	}
 

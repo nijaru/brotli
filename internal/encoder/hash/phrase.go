@@ -92,10 +92,43 @@ func (h *phraseIndex[P, R]) FindLongestMatch(dict *common.EncoderDictionary, dat
 	cur := pos & mask
 	initial := out.Score
 	out.Len, out.Len_code_delta = 0, 0
+
+	// Keep the two hottest probes in this method. Their loops then avoid
+	// call overhead and share the current-match bounds for every candidate.
+	best := uint(0)
+	if best < maxLen && cur+best <= mask {
+		probe := data[cur+best]
+		for code, d := range cache[:4] {
+			distance := uint(d)
+			if distance == 0 || distance > pos || distance > maxBack {
+				continue
+			}
+			prev := (pos - distance) & mask
+			if prev+best > mask || data[prev+best] != probe {
+				continue
+			}
+			n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
+			if n < 3 && !(n == 2 && code < 2) {
+				continue
+			}
+			score := backwardReferenceScoreUsingLastDistance(n)
+			if code != 0 {
+				score -= backwardReferencePenaltyUsingLastDistance(uint(code))
+			}
+			if score > out.Score {
+				best = n
+				out.Len, out.Distance, out.Score = n, distance, score
+				if best >= maxLen || cur+best > mask {
+					break
+				}
+				probe = data[cur+best]
+			}
+		}
+	}
+
 	a, b := h.keys(data[cur:])
 	last := h.short[a]
 	h.short[a] = P(pos + 1) // Zero marks an unused slot.
-	best := checkGroup(data, mask, cache[:4], 0, pos, maxLen, maxBack, 0, out)
 	if best < 5 && last != 0 {
 		prev := uint(last - 1)
 		distance := pos - prev
@@ -106,7 +139,38 @@ func (h *phraseIndex[P, R]) FindLongestMatch(dict *common.EncoderDictionary, dat
 			}
 		}
 	}
-	probeRow(data, mask, pos, maxLen, maxBack, best, out, &h.long, b, 5)
+
+	if best < maxLen && cur+best <= mask {
+		probe := data[cur+best]
+		count := h.long.counts[b]
+		row := &h.long.positions[b]
+		slots := uint32(len(*row))
+		limit := min(count, slots)
+		for i := uint32(1); i <= limit; i++ {
+			prev := uint((*row)[(count-i)&(slots-1)])
+			distance := pos - prev
+			if distance == 0 || distance > maxBack {
+				break
+			}
+			prev &= mask
+			if prev+best > mask || data[prev+best] != probe {
+				continue
+			}
+			n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
+			if n < 5 {
+				continue
+			}
+			score := backwardReferenceScore(n, distance)
+			if score > out.Score {
+				best = n
+				out.Len, out.Distance, out.Score = n, distance, score
+				if best >= maxLen || cur+best > mask {
+					break
+				}
+				probe = data[cur+best]
+			}
+		}
+	}
 	h.long.add(b, pos)
 	if out.Score == initial {
 		h.searchDictionary(dict, data[cur:], maxLen, maxBack+gap, maxDistance, out, false)

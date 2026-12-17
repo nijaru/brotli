@@ -122,50 +122,71 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 	best := checkRecent(data, mask, cache, h.params.Num_last_distances_to_check, pos, maxLen, maxBack, 0, out)
 	a, b := h.keys(data[cur:])
 
-	// Every match of eight or more bytes hashes to the same long row.
-	// Once one wins, skip the short row instead of probing its duplicates.
-	best = probeRow(data, mask, pos, maxLen, maxBack, best, out, &h.far, b, 8)
-	if best < 8 {
-		probeRow(data, mask, pos, maxLen, maxBack, best, out, &h.near, a, 4)
+	// Probe the far row first. An eight-byte match makes probing the
+	// short row redundant. Keep the loops local to avoid a call per
+	// search and let the compiler share bounds checks.
+	if best < maxLen && cur+best <= mask {
+		probe := data[cur+best]
+		count := h.far.counts[b]
+		row := &h.far.positions[b]
+		slots := uint32(len(*row))
+		for i, limit := uint32(1), min(count, slots); i <= limit; i++ {
+			prev := uint((*row)[(count-i)&(slots-1)])
+			distance := pos - prev
+			if distance == 0 || distance > maxBack {
+				break
+			}
+			prev &= mask
+			if prev+best > mask || data[prev+best] != probe {
+				continue
+			}
+			n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
+			if n < 8 {
+				continue
+			}
+			score := backwardReferenceScore(n, distance)
+			if score > out.Score {
+				best = n
+				out.Len, out.Distance, out.Score = n, distance, score
+				if best >= maxLen || cur+best > mask {
+					break
+				}
+				probe = data[cur+best]
+			}
+		}
+	}
+	if best < 8 && best < maxLen && cur+best <= mask {
+		probe := data[cur+best]
+		count := h.near.counts[a]
+		row := &h.near.positions[a]
+		slots := uint32(len(*row))
+		for i, limit := uint32(1), min(count, slots); i <= limit; i++ {
+			prev := uint((*row)[(count-i)&(slots-1)])
+			distance := pos - prev
+			if distance == 0 || distance > maxBack {
+				break
+			}
+			prev &= mask
+			if prev+best > mask || data[prev+best] != probe {
+				continue
+			}
+			n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
+			if n < 4 {
+				continue
+			}
+			score := backwardReferenceScore(n, distance)
+			if score > out.Score {
+				best = n
+				out.Len, out.Distance, out.Score = n, distance, score
+				if best >= maxLen || cur+best > mask {
+					break
+				}
+				probe = data[cur+best]
+			}
+		}
 	}
 	h.put(a, b, pos)
 	if out.Score == initial {
 		h.searchDictionary(dict, data[cur:], maxLen, maxBack+gap, maxDistance, out, false)
 	}
-}
-
-func probeRow[P position, R positionRow[P]](data []byte, mask, pos, maxLen, maxBack, best uint, out *SearchResult, r *positionRows[P, R], key uint32, minLen uint) uint {
-	cur := pos & mask
-	if best >= maxLen || cur+best > mask {
-		return best
-	}
-	probe := data[cur+best]
-	count := r.counts[key]
-	row := &r.positions[key]
-	slots := uint32(len(*row))
-	for i := uint32(1); i <= min(count, slots); i++ {
-		prev := uint((*row)[(count-i)&(slots-1)])
-		distance := pos - prev
-		if distance == 0 || distance > maxBack {
-			break
-		}
-		prev &= mask
-		if prev+best > mask || data[prev+best] != probe {
-			continue
-		}
-		n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
-		if n < minLen {
-			continue
-		}
-		score := backwardReferenceScore(n, distance)
-		if score > out.Score {
-			best = n
-			out.Len, out.Distance, out.Score = n, distance, score
-			if best >= maxLen || cur+best > mask {
-				break
-			}
-			probe = data[cur+best]
-		}
-	}
-	return best
 }
