@@ -39,9 +39,9 @@ var distanceModel = splitModel[uint16, common.HistogramDistance]{
 }
 
 type splitWorkspace struct {
-	literals, ids, previous, switches          []byte
+	literals, ids, previous                    []byte
 	codes                                      []uint16
-	counts                                     []uint32
+	counts, starts                             []uint32
 	costs                                      []float64
 	lengths, symbols, sizes, clusters, indices []uint32
 	pairs                                      []histogramPair
@@ -53,7 +53,7 @@ type splitWorkspace struct {
 // Keep normal blocks warm, but don't let a single large traceback or
 // unusually fragmented input determine the pool's steady-state footprint.
 func (w *splitWorkspace) trim() {
-	if cap(w.switches) > 2<<20 ||
+	if cap(w.starts) > 512<<10 ||
 		cap(w.ids) > 256<<10 ||
 		cap(w.codes) > 256<<10 ||
 		cap(w.literals) > 256<<10 ||
@@ -126,7 +126,7 @@ func splitSymbols[T byte | uint16, H any](w *splitWorkspace, data []T, iteration
 				costs[symbol*k+j] = base - bitCost(uint(count))
 			}
 		}
-		blocks = findSplitPath(data, ids, k, costs, m.switchCost, scratch(&w.switches, n*((k+7)/8)))
+		blocks = findSplitPath(data, ids, k, costs, m.switchCost, scratch(&w.starts, n))
 		if blocks == 1 || pass+1 == iterations {
 			break
 		}
@@ -159,45 +159,48 @@ func splitSymbols[T byte | uint16, H any](w *splitWorkspace, data []T, iteration
 	clusterSplit(w, data, ids, blocks, out, m, hist)
 }
 
-func findSplitPath[T byte | uint16](data []T, ids []byte, k int, costs []float64, penalty float64, switches []byte) int {
+func findSplitPath[T byte | uint16](data []T, ids []byte, k int, costs []float64, penalty float64, starts []uint32) int {
 	var running [maxSplitModels]float64
 	cost := running[:k]
-	width := (k + 7) / 8
-	clear(switches)
+	var start [maxSplitModels]uint32
+	// Keep each model's current run start. Only the winning run can be
+	// the predecessor of a switch, so traceback needs one index per
+	// symbol regardless of the number of models.
+	best := 0.0
 	for i, symbol := range data {
 		row := costs[int(symbol)*k:][:k]
-		best := 1e99
-		for j, v := range row {
-			cost[j] += v
-			if cost[j] < best {
-				best = cost[j]
-				ids[i] = byte(j)
-			}
-		}
 		limit := penalty
-		if i < 2000 {
-			limit *= 0.77 + 0.07*float64(i)/2000
+		if i <= 2000 {
+			limit *= 0.77 + 0.07*float64(i-1)/2000
 		}
-		bits := switches[i*width:][:width]
-		for j, v := range cost {
-			v -= best
-			if v >= limit {
-				v = limit
-				bits[j>>3] |= 1 << (j & 7)
+
+		next := 1e99
+		var winner byte
+		for j, v := range row {
+			delta := cost[j] - best
+			begin := start[j]
+			if delta >= limit {
+				begin = uint32(i)
 			}
+			start[j] = begin
+			v += min(delta, limit)
 			cost[j] = v
+			if v < next {
+				next, winner = v, byte(j)
+			}
 		}
+		best, ids[i] = next, winner
+		starts[i] = start[winner]
 	}
-	// A capped cost means switching from the cheapest predecessor was
-	// preferable to continuing the current model at this position.
-	blocks := 1
-	id := ids[len(ids)-1]
-	for i := len(ids) - 2; i >= 0; i-- {
-		if switches[i*width+int(id>>3)]&(1<<(id&7)) != 0 && id != ids[i] {
-			id = ids[i]
-			blocks++
+	blocks := 0
+	for end := len(ids); end > 0; {
+		begin := int(starts[end-1])
+		id := ids[end-1]
+		for j := begin; j < end; j++ {
+			ids[j] = id
 		}
-		ids[i] = id
+		blocks++
+		end = begin
 	}
 	return blocks
 }

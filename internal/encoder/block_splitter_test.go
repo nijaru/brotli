@@ -36,10 +36,66 @@ func TestMixedBlockSplit(t *testing.T) {
 	}
 }
 
+// Compare the compact run traceback against explicit per-model transitions.
+func TestSplitPath(t *testing.T) {
+	const n = 4096
+	for _, k := range []int{2, 7, 50, maxSplitModels} {
+		data := make([]byte, n)
+		costs := make([]float64, k*k)
+		seed := uint32(42)
+		for i := range data {
+			data[i] = byte((i/17 + int(myRand(&seed)%3)) % k)
+		}
+		for i := range costs {
+			costs[i] = float64(myRand(&seed) % 9)
+		}
+		running := make([]float64, k)
+		switches := make([]bool, n*k)
+		want := make([]byte, n)
+		for i, s := range data {
+			best := 1e99
+			for j := range running {
+				running[j] += costs[int(s)*k+j]
+				if running[j] < best {
+					best, want[i] = running[j], byte(j)
+				}
+			}
+			limit := 10.0
+			if i < 2000 {
+				limit *= 0.77 + 0.07*float64(i)/2000
+			}
+			for j := range running {
+				running[j] -= best
+				if running[j] >= limit {
+					running[j] = limit
+					switches[i*k+j] = true
+				}
+			}
+		}
+		blocks := 1
+		for i := n - 2; i >= 0; i-- {
+			if switches[i*k+int(want[i+1])] {
+				blocks++
+			} else {
+				want[i] = want[i+1]
+			}
+		}
+		got := make([]byte, n)
+		if b := findSplitPath(data, got, k, costs, 10, make([]uint32, n)); b != blocks {
+			t.Fatalf("%d models: got %d blocks, want %d", k, b, blocks)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%d models at %d: got %d, want %d", k, i, got[i], want[i])
+			}
+		}
+	}
+}
+
 func TestSplitWorkspaceTrim(t *testing.T) {
-	w := splitWorkspace{switches: make([]byte, 2<<20+1)}
+	w := splitWorkspace{starts: make([]uint32, 512<<10+1)}
 	w.trim()
-	if w.switches != nil {
+	if w.starts != nil {
 		t.Fatal("oversized traceback retained")
 	}
 }
