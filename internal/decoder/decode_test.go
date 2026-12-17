@@ -1,6 +1,36 @@
 package decoder
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nijaru/brotli/internal/common"
+)
+
+func TestCommandExtraBits(t *testing.T) {
+	// A single-symbol tree isolates the extra bits for every length pair.
+	tree := make([]common.HuffmanCode, 1<<huffmanTableBits)
+	s := Reader{htreeCommand: tree, dist_contextMapSlice: []byte{0, 1, 2, 3}}
+	input := []byte{0x26, 0xb5, 0x5f, 0xc3, 0x1a, 0x48, 0xe3, 0x91}
+	for code := range kCmdLut {
+		for i := range tree {
+			tree[i].Value = uint16(code)
+		}
+		for _, pos := range []uint32{0, 17, 31, 32, 48, 63} {
+			fast := common.BitReader{Val: 0xf68a97bd3512ce04, BitPos: pos, Input: input, InputLen: uint(len(input))}
+			slow := fast
+			s.blockLength[1] = 2
+			var got, want int
+			readCommand(&s, &fast, &got)
+			copyLen := s.copyLength
+			if !safeReadCommand(&s, &slow, &want) {
+				t.Fatalf("command %d at %d: unexpected short input", code, pos)
+			}
+			if got != want || copyLen != s.copyLength || fast.BytePos*8+uint(fast.BitPos) != slow.BytePos*8+uint(slow.BitPos) {
+				t.Fatalf("command %d at %d: fast and safe length decoding differ", code, pos)
+			}
+		}
+	}
+}
 
 func TestRejectsBlockSwitchWhenOneTypeIsDeclared(t *testing.T) {
 	var s Reader

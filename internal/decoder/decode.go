@@ -1743,51 +1743,47 @@ func safeReadDistance(s *Reader, br *common.BitReader) bool {
 	return readDistanceInternal(1, s, br)
 }
 
-func readCommandInternal(safe int, s *Reader, br *common.BitReader, insert_length *int) bool {
-	var cmd_code uint32
-	var insert_len_extra uint32 = 0
-	var copyLength uint32
-	var v CmdLutElement
-	var memento common.BitReaderState
-	if safe == 0 {
-		cmd_code = readSymbol(s.htreeCommand, br)
+// The fast path has enough input for the full command. Read both
+// lengths from one bit window unless their extra bits exceed 32.
+func readCommand(s *Reader, br *common.BitReader, insert *int) {
+	cmd := kCmdLut[readSymbol(s.htreeCommand, br)]
+	ni, nc := uint32(cmd.InsertLenExtraBits), uint32(cmd.CopyLenExtraBits)
+	var ins, copyExtra uint32
+	if n := ni + nc; n <= 32 {
+		br.FillBitWindow(n)
+		bits := uint32(br.GetBitsUnmasked())
+		br.DropBits(n)
+		ins, copyExtra = bits&common.BitMask(ni), (bits>>ni)&common.BitMask(nc)
 	} else {
-		br.SaveState(&memento)
-		if !safeReadSymbol(s.htreeCommand, br, &cmd_code) {
-			return false
-		}
+		ins, copyExtra = br.ReadBits(ni), br.ReadBits(nc)
 	}
+	s.applyCommand(cmd, ins, copyExtra, insert)
+}
 
-	v = kCmdLut[cmd_code]
-	s.distanceCode = int(v.DistanceCode)
-	s.distanceContext = int(v.Context)
-	s.distHtreeIndex = s.dist_contextMapSlice[s.distanceContext]
-	*insert_length = int(v.InsertLenOffset)
-	if safe == 0 {
-		if v.InsertLenExtraBits != 0 {
-			insert_len_extra = br.ReadBits(uint32(v.InsertLenExtraBits))
-		}
-
-		copyLength = br.ReadBits(uint32(v.CopyLenExtraBits))
-	} else {
-		if !safeReadBitsMaybeZero(br, uint32(v.InsertLenExtraBits), &insert_len_extra) || !safeReadBitsMaybeZero(br, uint32(v.CopyLenExtraBits), &copyLength) {
-			br.RestoreState(&memento)
-			return false
-		}
+func safeReadCommand(s *Reader, br *common.BitReader, insert *int) bool {
+	var saved common.BitReaderState
+	br.SaveState(&saved)
+	var code, ins, copyExtra uint32
+	if !safeReadSymbol(s.htreeCommand, br, &code) {
+		return false
 	}
-
-	s.copyLength = int(copyLength) + int(v.CopyLenOffset)
-	s.blockLength[1]--
-	*insert_length += int(insert_len_extra)
+	cmd := kCmdLut[code]
+	if !safeReadBitsMaybeZero(br, uint32(cmd.InsertLenExtraBits), &ins) ||
+		!safeReadBitsMaybeZero(br, uint32(cmd.CopyLenExtraBits), &copyExtra) {
+		br.RestoreState(&saved)
+		return false
+	}
+	s.applyCommand(cmd, ins, copyExtra, insert)
 	return true
 }
 
-func readCommand(s *Reader, br *common.BitReader, insert_length *int) {
-	readCommandInternal(0, s, br, insert_length)
-}
-
-func safeReadCommand(s *Reader, br *common.BitReader, insert_length *int) bool {
-	return readCommandInternal(1, s, br, insert_length)
+func (s *Reader) applyCommand(cmd CmdLutElement, ins, copyExtra uint32, insert *int) {
+	s.distanceCode = int(cmd.DistanceCode)
+	s.distanceContext = int(cmd.Context)
+	s.distHtreeIndex = s.dist_contextMapSlice[s.distanceContext]
+	*insert = int(cmd.InsertLenOffset) + int(ins)
+	s.copyLength = int(cmd.CopyLenOffset) + int(copyExtra)
+	s.blockLength[1]--
 }
 
 func checkInputAmountMaybeSafe(safe int, br *common.BitReader, num uint) bool {
