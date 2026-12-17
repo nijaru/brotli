@@ -11,6 +11,7 @@ type hasherCommon struct {
 	params           common.HasherParams
 	Is_prepared_     bool
 	compact          bool
+	layout           uint8
 	dict_num_lookups uint
 	dict_num_matches uint
 }
@@ -184,16 +185,31 @@ func HasherSetup(
 	// Phrase keys need five bytes of lookahead, so even position+1 fits
 	// in uint16. Reuse a wider index across resets, but never the reverse.
 	bounded := oneShot && input_size <= 1<<16
+	layout := uint8(layoutDefault)
+	if params.Hasher.Type_ == PhraseIndex && params.Hasher.Block_bits == 4 && !bounded {
+		if position == 0 && preferFastPhrase(data, input_size) {
+			layout = layoutPhraseFast
+		} else if position != 0 && handle != nil && *handle != nil {
+			// Keep the layout chosen from the first block for this stream.
+			layout = (*handle).Common().layout
+		}
+	}
 	h := *handle
-	if h == nil || h.Common().params != params.Hasher || (h.Common().compact && !bounded) {
+	if h == nil || h.Common().params != params.Hasher || (h.Common().compact && !bounded) || h.Common().layout != layout {
 		p := params.Hasher
+		if layout == layoutPhraseFast {
+			// More five-byte keys and shorter rows trade a small amount of
+			// density on high-entropy data for substantially fewer probes.
+			p.Block_bits = 3
+		}
 		if bounded && (p.Type_ == PhraseIndex || p.Type_ == DualIndex) {
 			h = newIndex[uint16](p)
 			h.Common().compact = true
 		} else {
 			h = newHasher(p)
 		}
-		h.Common().params = p
+		h.Common().params = params.Hasher
+		h.Common().layout = layout
 		h.Initialize(params)
 		*handle = h
 	}

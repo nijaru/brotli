@@ -26,6 +26,9 @@ func (*phraseIndex[P, R]) Initialize(*common.EncoderParams) {}
 
 func (h *phraseIndex[P, R]) Prepare(oneShot bool, size uint, _ []byte) {
 	bits := 15
+	if h.layout == layoutPhraseFast {
+		bits = 16
+	}
 	if oneShot && size <= 1<<15 {
 		bits = 12
 		if size <= 1<<12 {
