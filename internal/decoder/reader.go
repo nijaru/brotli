@@ -108,10 +108,6 @@ func (r *Reader) ResetBytes(src []byte) {
 	r.in = src
 }
 
-func (r *Reader) SetCustomDictionary(dict []byte) {
-	r.customDict = append([]byte(nil), dict...)
-}
-
 // SetMaxWindowBits caps the window size that a stream may request. Values at
 // or below zero restore the default maximum of 30 bits. The decoder applies
 // the cap before allocating its ring buffer. If the decoder retains a larger
@@ -149,7 +145,6 @@ func (r *Reader) resetForNextMember() {
 	distanceHGroup := r.distanceHGroup
 	src := r.src
 	in := r.in
-	customDict := r.customDict
 	maxWindowBits := r.maxWindowBits
 
 	*r = Reader{}
@@ -164,7 +159,6 @@ func (r *Reader) resetForNextMember() {
 	r.literalHGroup = literalHGroup
 	r.insertCopyHGroup = insertCopyHGroup
 	r.distanceHGroup = distanceHGroup
-	r.customDict = customDict
 	r.maxWindowBits = maxWindowBits
 
 	decoderStateInit(r)

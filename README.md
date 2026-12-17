@@ -10,7 +10,7 @@ The stable streaming API targets upstream v1.2.2: `NewReader`,
 `NewWriter`, `NewWriterLevel`, `NewWriterOptions`, `WriterOptions`,
 `HTTPCompressor`, and `HTTPCompressorWithLevel` keep their signatures.
 `WriterOptions` matches upstream exactly (`Quality`, `LGWin`). Use
-`WriterConfig` for custom dictionaries and RFC 9841 large windows.
+`WriterConfig` for large windows. Pre-shared dictionaries are not supported.
 
 `HTTPCompressor` and `HTTPCompressorWithLevel` preserve upstream v1.2.2 behavior,
 including its `Accept-Encoding` parsing and identity fallback. Use
@@ -96,7 +96,7 @@ r, err := brotli.NewReaderWithLimits(bytes.NewReader(compressed), maxOutput, max
 
 ### Writer configuration
 
-Use `WriterConfig` for the first-party extensions:
+Use `WriterConfig` for windows larger than 24 bits:
 
 ```go
 w := brotli.NewWriterConfig(dst, brotli.WriterConfig{
@@ -106,7 +106,8 @@ w := brotli.NewWriterConfig(dst, brotli.WriterConfig{
 })
 ```
 
-`CustomDict` can be set the same way.
+Large windows require a compatible decoder. Qualities 0–2 always use the
+standard format and cap `LGWin` at 24.
 
 ### HTTP
 
@@ -118,9 +119,6 @@ if errors.Is(err, brotli.ErrNoAcceptableEncoding) {
 }
 defer w.Close()
 ```
-
-`HTTPCompressor` and `HTTPCompressorWithLevel` remain the upstream-compatible
-variants.
 
 ### Pools and iterators
 
@@ -140,10 +138,13 @@ include `FuzzDecode`, `FuzzDecodeLimit`, and `FuzzRoundTrip`.
 
 ## Performance
 
-The block API avoids allocations when the destination capacity is sufficient.
-Streaming writers reuse their internal state after `Reset`; at qualities 0-9
-the reset benchmarks report zero allocations per operation. Run
-`go test -bench . -benchmem` for current numbers on your machine.
+Compare throughput, compressed size, and allocations with the upstream Go
+version pinned in `go.mod`. Both encoders reuse writers on the same corpus at
+qualities 0, 6, and 9:
+
+```sh
+go test -run '^$' -bench '^BenchmarkCompareUpstreamBrotli$' -benchmem -count=6 .
+```
 
 ## License
 

@@ -94,14 +94,14 @@ func TestWriterPoolNormalizesReturnedWriterQuality(t *testing.T) {
 	w := NewWriterLevel(io.Discard, BestCompression)
 
 	p.Put(w)
-	if w.options.Quality != DefaultCompression {
-		t.Fatalf("Put normalized quality to %d, want %d", w.options.Quality, DefaultCompression)
+	if w.plan.Quality != DefaultCompression {
+		t.Fatalf("Put normalized quality to %d, want %d", w.plan.Quality, DefaultCompression)
 	}
 
 	var buf bytes.Buffer
 	reused := p.Get(&buf)
-	if reused.options.Quality != DefaultCompression {
-		t.Fatalf("Get returned quality %d, want %d", reused.options.Quality, DefaultCompression)
+	if reused.plan.Quality != DefaultCompression {
+		t.Fatalf("Get returned quality %d, want %d", reused.plan.Quality, DefaultCompression)
 	}
 	p.Put(reused)
 }

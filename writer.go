@@ -29,22 +29,20 @@ type WriterOptions struct {
 	// The higher the quality, the slower the compression. Range is 0 to 11.
 	Quality int
 	// LGWin is the base 2 logarithm of the sliding window size.
-	// Range is 10 to 24. 0 indicates automatic configuration based on Quality.
+	// Range is 10 to 24. 0 selects the default (22).
 	LGWin int
 }
 
-// WriterConfig configures Writer with the first-party extensions.
+// WriterConfig configures Writer with optional large-window encoding.
 type WriterConfig struct {
 	// Quality controls the compression-speed vs compression-density trade-offs.
 	// The higher the quality, the slower the compression. Range is 0 to 11.
 	Quality int
 	// LGWin is the base 2 logarithm of the sliding window size.
-	// Range is 10 to 24, or 30 when LargeWindow is true. 0 selects the default.
+	// Range is 10 to 24, or 10 to 30 with LargeWindow. 0 selects 22.
 	LGWin int
-	// CustomDict is an optional pre-shared dictionary used to seed the sliding window.
-	CustomDict []byte
-	// LargeWindow enables RFC 9841 large sliding windows (LGWin up to 30).
-	// Large-window streams require an RFC 9841 compatible decoder.
+	// LargeWindow enables the extended window format at qualities 3–11.
+	// It requires a compatible decoder. Qualities 0–2 use standard windows.
 	LargeWindow bool
 }
 
@@ -54,10 +52,9 @@ var (
 )
 
 type Writer struct {
-	dst     io.Writer
-	options WriterConfig
-	err     error
-	plan    encoder.Plan
+	dst  io.Writer
+	err  error
+	plan encoder.Plan
 
 	q0State      encoder.Encoder
 	genericState encoder.State
@@ -88,38 +85,35 @@ func NewWriterOptions(dst io.Writer, options WriterOptions) *Writer {
 	})
 }
 
-// NewWriterConfig is like NewWriterOptions but accepts first-party extensions.
+// NewWriterConfig creates a writer with optional large-window encoding.
 func NewWriterConfig(dst io.Writer, config WriterConfig) *Writer {
-	w := &Writer{options: config}
+	w := &Writer{plan: writerPlan(config)}
 	w.Reset(dst)
 	return w
 }
 
-func normalizeWriterConfig(config WriterConfig) (WriterConfig, encoder.Plan) {
-	lgwin := 22
-	if config.LGWin > 0 {
-		lgwin = config.LGWin
+func writerPlan(config WriterConfig) encoder.Plan {
+	lgwin := config.LGWin
+	if lgwin <= 0 {
+		lgwin = 22
 	}
-	plan := encoder.NewPlan(config.Quality, lgwin, 0, 0, config.LargeWindow)
-	return WriterConfig{
-		Quality:     plan.Quality,
-		LGWin:       plan.Lgwin,
-		CustomDict:  config.CustomDict,
-		LargeWindow: plan.LargeWindow,
-	}, plan
+	return encoder.NewPlan(config.Quality, lgwin, 0, 0, config.LargeWindow)
 }
 
-// Reset discards the Writer's state and makes it equivalent to the result of
-// its original state from NewWriter or NewWriterLevel, but writing to dst
-// instead. This permits reusing a Writer rather than allocating a new one.
-func (w *Writer) Reset(dst io.Writer) {
-	w.dst = dst
-	w.err = nil
-	// A pool may switch tiers; the inactive state must not retain a destination.
-	w.genericState.Dst = nil
-	w.genericState.Err = nil
+// A pool may switch tiers; even the inactive state must release its destination.
+func (w *Writer) detach() {
+	w.dst, w.err = nil, nil
+	w.genericState.Dst, w.genericState.Err = nil, nil
+}
 
-	w.options, w.plan = normalizeWriterConfig(w.options)
+// Reset discards buffered data and starts a new stream with the same configuration.
+func (w *Writer) Reset(dst io.Writer) {
+	w.detach()
+	w.dst = dst
+
+	if w.plan.Lgwin == 0 {
+		w.plan = writerPlan(WriterConfig{})
+	}
 	lgwin := uint(w.plan.Lgwin)
 
 	if w.plan.Tier == encoder.TierQ0 {

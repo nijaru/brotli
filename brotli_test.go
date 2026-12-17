@@ -8,6 +8,7 @@ package brotli
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -1010,43 +1011,92 @@ func FuzzDecodeLimit(f *testing.F) {
 	})
 }
 
+type compressedSize int
+
+func (s *compressedSize) Write(p []byte) (int, error) {
+	*s += compressedSize(len(p))
+	return len(p), nil
+}
+
 func BenchmarkCompareUpstreamBrotli(b *testing.B) {
 	opticks, err := os.ReadFile("testdata/Isaac.Newton-Opticks.txt")
 	if err != nil {
 		b.Fatal(err)
 	}
 
-	levels := []int{0, 6, 9}
-	for _, lvl := range levels {
-		b.Run(fmt.Sprintf("Nijaru/Q%d", lvl), func(b *testing.B) {
-			b.ReportAllocs()
-			b.SetBytes(int64(len(opticks)))
-			w := NewWriterLevel(io.Discard, lvl)
-			for b.Loop() {
-				w.Reset(io.Discard)
-				w.Write(opticks)
-				w.Close()
+	bench := func(b *testing.B, w interface {
+		io.WriteCloser
+		Reset(io.Writer)
+	}) {
+		b.ReportAllocs()
+		b.SetBytes(int64(len(opticks)))
+		var size compressedSize
+		encode := func() {
+			size = 0
+			w.Reset(&size)
+			if _, err := w.Write(opticks); err != nil {
+				b.Fatal(err)
 			}
-		})
+			if err := w.Close(); err != nil {
+				b.Fatal(err)
+			}
+		}
+		encode() // Allocate reusable state before timing steady-state compression.
+		for b.Loop() {
+			encode()
+		}
+		b.ReportMetric(float64(size), "compressed-B/op")
+	}
 
+	for _, lvl := range []int{0, 6, 9} {
+		b.Run(fmt.Sprintf("Nijaru/Q%d", lvl), func(b *testing.B) {
+			bench(b, NewWriterLevel(io.Discard, lvl))
+		})
 		b.Run(fmt.Sprintf("Upstream/Q%d", lvl), func(b *testing.B) {
-			b.ReportAllocs()
-			b.SetBytes(int64(len(opticks)))
-			w := andybrotli.NewWriterLevel(io.Discard, lvl)
-			for b.Loop() {
-				w.Reset(io.Discard)
-				w.Write(opticks)
-				w.Close()
-			}
+			bench(b, andybrotli.NewWriterLevel(io.Discard, lvl))
 		})
 	}
 }
 
+func TestLargeWindowInterop(t *testing.T) {
+	path, err := exec.LookPath("brotli")
+	if err != nil {
+		t.Skip("brotli CLI not installed")
+	}
+	run := func(input []byte, args ...string) []byte {
+		t.Helper()
+		cmd := exec.Command(path, args...)
+		cmd.Stdin = bytes.NewReader(input)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("brotli %v: %v", args, err)
+		}
+		return out
+	}
+
+	src := bytes.Repeat([]byte("large window interoperability\n"), 4096)
+	for _, bits := range []int{25, 30} {
+		encoded := encodeWindowStream(t, src, bits, true)
+		if !bytes.Equal(run(encoded, "-d", "-c"), src) {
+			t.Fatalf("C decoder mismatch for window %d", bits)
+		}
+		ref := run(src, "-c", "-q", "6", "--large_window="+strconv.Itoa(bits))
+		for _, stream := range [][]byte{encoded, ref} {
+			if _, err := DecodeWithLimits(nil, stream, len(src), bits-1); !errors.Is(err, ErrWindowBitsLimitExceeded) {
+				t.Fatalf("window %d accepted under smaller cap: %v", bits, err)
+			}
+			got, err := DecodeWithLimits(nil, stream, len(src), bits)
+			if err != nil || !bytes.Equal(got, src) {
+				t.Fatalf("Go decoder mismatch for window %d: %v", bits, err)
+			}
+		}
+	}
+}
+
 func TestLargeWindowEncodingAndDecoding(t *testing.T) {
-	data := []byte("Large window Brotli RFC 9841 test string. Repeating to verify large window sliding distance.")
+	data := []byte("Large-window stream with repeated text.")
 	data = bytes.Repeat(data, 500)
 
-	// Test windows from 20 up to 28 bits
 	for _, lgwin := range []int{22, 24, 26, 28} {
 		var compressed bytes.Buffer
 		w := NewWriterConfig(&compressed, WriterConfig{

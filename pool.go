@@ -3,6 +3,8 @@ package brotli
 import (
 	"io"
 	"sync"
+
+	"github.com/nijaru/brotli/internal/encoder"
 )
 
 // Global default pools for standard compression and decompression
@@ -26,8 +28,7 @@ func init() {
 
 // getWriterPool returns the thread-safe WriterPool matching the normalized quality level.
 func getWriterPool(quality int) *WriterPool {
-	opts, _ := normalizeWriterConfig(WriterConfig{Quality: quality})
-	return writerPools[opts.Quality]
+	return writerPools[max(BestSpeed, min(quality, BestCompression))]
 }
 
 // GetWriter retrieves a default-compression (*Writer) from a package-level pool
@@ -70,8 +71,8 @@ func PutReader(r *Reader) {
 // write to it from one goroutine at a time, call Close when the stream is
 // complete, then return it to the pool and stop using that pointer.
 type WriterPool struct {
-	pool    sync.Pool
-	options WriterConfig
+	pool sync.Pool
+	plan encoder.Plan
 }
 
 // NewWriterPool creates a new WriterPool for the given quality level.
@@ -79,24 +80,19 @@ func NewWriterPool(quality int) *WriterPool {
 	return NewWriterPoolWithConfig(WriterConfig{Quality: quality})
 }
 
-// NewWriterPoolWithConfig creates a WriterPool for the given writer config,
-// including custom dictionaries and RFC 9841 large windows.
+// NewWriterPoolWithConfig creates a WriterPool for the given writer config.
 func NewWriterPoolWithConfig(config WriterConfig) *WriterPool {
-	options, _ := normalizeWriterConfig(config)
-	return &WriterPool{
-		options: options,
-	}
+	return &WriterPool{plan: writerPlan(config)}
 }
 
 // Get retrieves a Writer from the pool and resets it to write to dst.
 // If the pool is empty, a new Writer is allocated.
 func (p *WriterPool) Get(dst io.Writer) *Writer {
-	v := p.pool.Get()
-	if v == nil {
-		return NewWriterConfig(dst, p.options)
+	w, _ := p.pool.Get().(*Writer)
+	if w == nil {
+		w = new(Writer)
 	}
-	w := v.(*Writer)
-	w.options = p.options
+	w.plan = p.plan
 	w.Reset(dst)
 	return w
 }
@@ -108,8 +104,8 @@ func (p *WriterPool) Put(w *Writer) {
 	if w == nil {
 		return
 	}
-	w.options = p.options
-	w.Reset(nil)
+	w.plan = p.plan
+	w.detach()
 	p.pool.Put(w)
 }
 
