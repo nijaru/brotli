@@ -95,6 +95,23 @@ type Reader struct {
 	buf []byte // scratch space for reading from src
 	in  []byte // current chunk to decode; usually aliases buf
 
+	memberState
+
+	// Stream policy and reusable workspace survive member boundaries.
+	maxWindowBits    uint32
+	ringbuffer       []byte
+	contextMap       []byte
+	contextModes     []byte
+	distContextMap   []byte
+	blockTypeTrees   []common.HuffmanCode
+	blockLenTrees    []common.HuffmanCode
+	literalHGroup    common.HuffmanTreeGroup
+	insertCopyHGroup common.HuffmanTreeGroup
+	distanceHGroup   common.HuffmanTreeGroup
+}
+
+// memberState owns all progress and borrowed slices for a single member.
+type memberState struct {
 	state       int
 	loopCounter int
 	br          common.BitReader
@@ -112,17 +129,11 @@ type Reader struct {
 	distRb                    [4]int
 	errorCode                 int
 	sub_loopCounter           uint32
-	ringbuffer                []byte
 	ringbufferEnd             []byte
 	htreeCommand              []common.HuffmanCode
 	contextLookup             []byte
 	contextMapSlice           []byte
 	dist_contextMapSlice      []byte
-	literalHGroup             common.HuffmanTreeGroup
-	insertCopyHGroup          common.HuffmanTreeGroup
-	distanceHGroup            common.HuffmanTreeGroup
-	blockTypeTrees            []common.HuffmanCode
-	blockLenTrees             []common.HuffmanCode
 	trivialLiteralContext     int
 	distanceContext           int
 	metaBlockRemainingLen     int
@@ -134,7 +145,6 @@ type Reader struct {
 	numDirectDistanceCodes    uint32
 	distancePostfixMask       int
 	numDistHtrees             uint32
-	distContextMap            []byte
 	literalHtree              []common.HuffmanCode
 	distHtreeIndex            byte
 	repeatCodeLen             uint32
@@ -173,11 +183,8 @@ type Reader struct {
 	largeWindow               bool
 	sizeNibbles               uint
 	windowBits                uint32
-	maxWindowBits             uint32
 	new_ringbufferSize        int
 	num_literalHtrees         uint32
-	contextMap                []byte
-	contextModes              []byte
 	dictionary                *common.Dictionary
 	transforms                *common.Transforms
 	trivialLiteralContexts    [8]uint32

@@ -16,7 +16,7 @@ var (
 	// ErrOutputLimitExceeded is returned when decoded output would exceed the
 	// limit configured with NewReaderLimit, NewReaderWithLimits, DecodeLimit,
 	// or DecodeWithLimits.
-	ErrOutputLimitExceeded = errors.New("brotli: output limit exceeded")
+	ErrOutputLimitExceeded = decoder.ErrOutputLimitExceeded
 	// ErrInvalidOutputLimit is returned when an output limit is negative.
 	ErrInvalidOutputLimit = errors.New("brotli: output limit must be non-negative")
 	// ErrWindowBitsLimitExceeded is returned when a stream requests a window

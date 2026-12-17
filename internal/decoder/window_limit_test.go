@@ -3,11 +3,10 @@ package decoder
 import "testing"
 
 func TestSetMaxWindowBitsReleasesOversizedRing(t *testing.T) {
-	r := &Reader{
-		ringbuffer:     make([]byte, 1<<20),
-		ringbufferSize: 1 << 20,
-		ringbufferMask: (1 << 20) - 1,
-	}
+	var r Reader
+	r.ringbuffer = make([]byte, 1<<20)
+	r.ringbufferSize = 1 << 20
+	r.ringbufferMask = (1 << 20) - 1
 	r.ringbufferEnd = r.ringbuffer[len(r.ringbuffer):]
 
 	r.SetMaxWindowBits(10)

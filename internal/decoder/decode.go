@@ -1400,40 +1400,24 @@ Dumps output.
 	Returns BROTLI_DECODER_NEEDS_MORE_OUTPUT only if there is more output to push
 	and either ring-buffer is as big as window size, or |force| is true.
 */
-func writeRingBuffer(
-	s *Reader,
-	available_out *uint,
-	next_out *[]byte,
-	total_out *uint,
-	force bool,
-) int {
-	start := s.ringbuffer[s.partialPosOut&uint(s.ringbufferMask):]
-	var to_write uint = unwrittenBytes(s, true)
-	var num_written uint = *available_out
-	if num_written > to_write {
-		num_written = to_write
-	}
+// A streaming call starts with p[:0] and limit len(p), so append can
+// never allocate. Block decoding keeps one output across all members.
+type output struct {
+	dst   []byte
+	limit int
+}
 
+func writeRingBuffer(s *Reader, out *output, force bool) int {
 	if s.metaBlockRemainingLen < 0 {
 		return decoderErrorFormatBlockLength1
 	}
+	start := s.ringbuffer[s.partialPosOut&uint(s.ringbufferMask):]
+	pending := unwrittenBytes(s, true)
+	n := min(pending, uint(out.limit-len(out.dst)))
+	out.dst = append(out.dst, start[:n]...)
+	s.partialPosOut += n
 
-	if next_out != nil && *next_out == nil {
-		*next_out = start
-	} else {
-		if next_out != nil {
-			copy(*next_out, start[:num_written])
-			*next_out = (*next_out)[num_written:]
-		}
-	}
-
-	*available_out -= num_written
-	s.partialPosOut += num_written
-	if total_out != nil {
-		*total_out = s.partialPosOut
-	}
-
-	if num_written < to_write {
+	if n < pending {
 		if s.ringbufferSize == 1<<s.windowBits || force {
 			return decoderNeedsMoreOutput
 		} else {
@@ -1498,12 +1482,7 @@ func ensureRingBuffer(s *Reader) bool {
 	return true
 }
 
-func copyUncompressedBlockToOutput(
-	available_out *uint,
-	next_out *[]byte,
-	total_out *uint,
-	s *Reader,
-) int {
+func copyUncompressedBlockToOutput(out *output, s *Reader) int {
 	/* TODO: avoid allocation for single uncompressed block. */
 	if !ensureRingBuffer(s) {
 		return decoderErrorAllocRingBuffer1
@@ -1542,7 +1521,7 @@ func copyUncompressedBlockToOutput(
 
 		case stateUncompressedWrite:
 			{
-				result := writeRingBuffer(s, available_out, next_out, total_out, false)
+				result := writeRingBuffer(s, out, false)
 				if result != decoderSuccess {
 					return result
 				}
@@ -2222,13 +2201,7 @@ Invariant: input stream is never overconsumed:
   - when result is "success" decoder MUST return all unused data back to input
     buffer; this is possible because the invariant is held on enter
 */
-func decoderDecompressStream(
-	s *Reader,
-	available_in *uint,
-	next_in *[]byte,
-	available_out *uint,
-	next_out *[]byte,
-) int {
+func (s *Reader) decodeMember(out *output) int {
 	var result int = decoderSuccess
 	var br *common.BitReader = &s.br
 
@@ -2237,16 +2210,9 @@ func decoderDecompressStream(
 		return decoderResultError
 	}
 
-	if *available_out != 0 && (next_out == nil || *next_out == nil) {
-		return saveErrorCode(s, decoderErrorInvalidArguments)
-	}
-
-	if *available_out == 0 {
-		next_out = nil
-	}
 	if s.bufferLength == 0 { /* Just connect bit reader to input stream. */
-		br.InputLen = *available_in
-		br.Input = *next_in
+		br.InputLen = uint(len(s.in))
+		br.Input = s.in
 		br.BytePos = 0
 	} else {
 		/* At least one byte of input is required. More than one byte of input may
@@ -2264,7 +2230,7 @@ func decoderDecompressStream(
 			/* Error, needs more input/output. */
 			if result == decoderNeedsMoreInput {
 				if s.ringbuffer != nil { /* Pro-actively push output. */
-					var intermediate_result int = writeRingBuffer(s, available_out, next_out, nil, true)
+					var intermediate_result int = writeRingBuffer(s, out, true)
 
 					/* WriteRingBuffer checks s->metaBlockRemainingLen validity. */
 					if int(intermediate_result) < 0 {
@@ -2283,11 +2249,11 @@ func decoderDecompressStream(
 						/* Switch to input stream and restart. */
 						result = decoderSuccess
 
-						br.InputLen = *available_in
-						br.Input = *next_in
+						br.InputLen = uint(len(s.in))
+						br.Input = s.in
 						br.BytePos = 0
 						continue
-					} else if *available_in != 0 {
+					} else if len(s.in) != 0 {
 						/* Not enough data in buffer, but can take one more byte from
 						   input stream. */
 						result = decoderSuccess
@@ -2297,11 +2263,10 @@ func decoderDecompressStream(
 							   must fail instead of overrunning this staging buffer. */
 							return saveErrorCode(s, decoderErrorUnreachable)
 						}
-						s.buffer.u8[s.bufferLength] = (*next_in)[0]
+						s.buffer.u8[s.bufferLength] = s.in[0]
 						s.bufferLength++
 						br.InputLen = uint(s.bufferLength)
-						*next_in = (*next_in)[1:]
-						(*available_in)--
+						s.in = s.in[1:]
 
 						/* Retry with more data in buffer. */
 						continue
@@ -2311,22 +2276,13 @@ func decoderDecompressStream(
 					break
 					/* Input stream doesn't contain enough input. */
 				} else {
-					/* Copy tail to internal buffer and return. */
-					*next_in = br.Input[br.BytePos:]
-
-					*available_in = br.InputLen - br.BytePos
-					for *available_in != 0 {
-						if s.bufferLength >= uint32(len(s.buffer.u8)) {
-							/* A read that keeps requesting bytes without completing
-							   must fail instead of overrunning this staging buffer. */
-							return saveErrorCode(s, decoderErrorUnreachable)
-						}
-						s.buffer.u8[s.bufferLength] = (*next_in)[0]
-						s.bufferLength++
-						*next_in = (*next_in)[1:]
-						(*available_in)--
+					// A partial read transaction must fit in the staging buffer.
+					tail := br.Input[br.BytePos:br.InputLen]
+					if len(tail) > len(s.buffer.u8) {
+						return saveErrorCode(s, decoderErrorUnreachable)
 					}
-
+					s.bufferLength = uint32(copy(s.buffer.u8[:], tail))
+					s.in = nil
 					break
 				}
 			}
@@ -2343,9 +2299,7 @@ func decoderDecompressStream(
 				   stream it has less than 8 bits in accumulator, so it is safe to
 				   return unused accumulator bits there. */
 				br.Unload()
-
-				*available_in = br.InputLen - br.BytePos
-				*next_in = br.Input[br.BytePos:]
+				s.in = br.Input[br.BytePos:]
 			}
 
 			break
@@ -2449,7 +2403,7 @@ func decoderDecompressStream(
 			s.state = stateHuffmanCode0
 
 		case stateUncompressed:
-			result = copyUncompressedBlockToOutput(available_out, next_out, nil, s)
+			result = copyUncompressedBlockToOutput(out, s)
 			if result == decoderSuccess {
 				s.state = stateMetablockDone
 			}
@@ -2701,7 +2655,7 @@ func decoderDecompressStream(
 			}
 
 		case stateCommandInnerWrite, stateCommandPostWrite1, stateCommandPostWrite2:
-			result = writeRingBuffer(s, available_out, next_out, nil, false)
+			result = writeRingBuffer(s, out, false)
 
 			if result != decoderSuccess {
 				break
@@ -2754,8 +2708,7 @@ func decoderDecompressStream(
 
 			if s.bufferLength == 0 {
 				br.Unload()
-				*available_in = br.InputLen - br.BytePos
-				*next_in = br.Input[br.BytePos:]
+				s.in = br.Input[br.BytePos:]
 			}
 
 			s.state = stateDone
@@ -2763,7 +2716,7 @@ func decoderDecompressStream(
 
 		case stateDone:
 			if s.ringbuffer != nil {
-				result = writeRingBuffer(s, available_out, next_out, nil, true)
+				result = writeRingBuffer(s, out, true)
 				if result != decoderSuccess {
 					break
 				}
@@ -2783,10 +2736,6 @@ func decoderHasMoreOutput(s *Reader) bool {
 	}
 
 	return s.ringbuffer != nil && unwrittenBytes(s, false) != 0
-}
-
-func decoderGetErrorCode(s *Reader) int {
-	return int(s.errorCode)
 }
 
 func decoderErrorString(c int) string {

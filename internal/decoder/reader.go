@@ -19,9 +19,8 @@ var errInvalidState = errors.New("brotli: invalid state")
 // larger than the configured maximum.
 var ErrWindowBitsLimitExceeded = errors.New("brotli: window bits limit exceeded")
 
-// readBufSize is a "good" buffer size that avoids excessive round-trips
-// between C and Go but doesn't waste too much memory on buffering.
-// It is arbitrarily chosen to be equal to the constant used in io.Copy.
+var ErrOutputLimitExceeded = errors.New("brotli: output limit exceeded")
+
 const readBufSize = 32 * 1024
 
 // NewReader creates a new Reader reading the given reader.
@@ -31,81 +30,25 @@ func NewReader(src io.Reader) *Reader {
 	return r
 }
 
-// Reset discards the Reader's state and makes it equivalent to the result of
-// its original state from NewReader, but reading from src instead.
-// This permits reusing a Reader rather than allocating a new one.
-// Error is always nil
+// Reset discards the current stream but retains the decoder workspace.
 func (r *Reader) Reset(src io.Reader) error {
-	// Save the pre-allocated slices/buffers so we can reuse their capacity!
-	buf := r.buf
-	ringbuffer := r.ringbuffer
-	contextMap := r.contextMap
-	distContextMap := r.distContextMap
-	contextModes := r.contextModes
-	blockTypeTrees := r.blockTypeTrees
-	blockLenTrees := r.blockLenTrees
-	literalHGroup := r.literalHGroup
-	insertCopyHGroup := r.insertCopyHGroup
-	distanceHGroup := r.distanceHGroup
-	maxWindowBits := r.maxWindowBits
-
-	// Zero the struct to clear state machine fields
-	*r = Reader{}
-
-	// Restore slices (preserving their capacity!)
-	r.buf = buf
-	r.ringbuffer = ringbuffer
-	r.contextMap = contextMap
-	r.distContextMap = distContextMap
-	r.contextModes = contextModes
-	r.blockTypeTrees = blockTypeTrees
-	r.blockLenTrees = blockLenTrees
-	r.literalHGroup = literalHGroup
-	r.insertCopyHGroup = insertCopyHGroup
-	r.distanceHGroup = distanceHGroup
-	r.maxWindowBits = maxWindowBits
-
-	decoderStateInit(r)
-	r.src = src
-	if r.buf == nil {
+	r.reset(src, nil)
+	if r.buf == nil && src != nil {
 		r.buf = make([]byte, readBufSize)
 	}
 	return nil
 }
 
 func (r *Reader) ResetBytes(src []byte) {
-	// Save the pre-allocated slices/buffers so we can reuse their capacity!
-	buf := r.buf
-	ringbuffer := r.ringbuffer
-	contextMap := r.contextMap
-	distContextMap := r.distContextMap
-	contextModes := r.contextModes
-	blockTypeTrees := r.blockTypeTrees
-	blockLenTrees := r.blockLenTrees
-	literalHGroup := r.literalHGroup
-	insertCopyHGroup := r.insertCopyHGroup
-	distanceHGroup := r.distanceHGroup
-	maxWindowBits := r.maxWindowBits
+	r.reset(nil, src)
+}
 
-	// Zero the struct to clear state machine fields
-	*r = Reader{}
-
-	// Restore slices (preserving their capacity!)
-	r.buf = buf
-	r.ringbuffer = ringbuffer
-	r.contextMap = contextMap
-	r.distContextMap = distContextMap
-	r.contextModes = contextModes
-	r.blockTypeTrees = blockTypeTrees
-	r.blockLenTrees = blockLenTrees
-	r.literalHGroup = literalHGroup
-	r.insertCopyHGroup = insertCopyHGroup
-	r.distanceHGroup = distanceHGroup
-	r.maxWindowBits = maxWindowBits
-
+// Keep only reusable storage, the window policy and the new input. Member
+// boundaries and pool reuse must reset the same state machine fields.
+func (r *Reader) reset(src io.Reader, in []byte) {
+	r.src, r.in = src, in
+	r.memberState = memberState{}
 	decoderStateInit(r)
-	r.src = nil
-	r.in = src
 }
 
 // SetMaxWindowBits caps the window size that a stream may request. Values at
@@ -132,38 +75,34 @@ func (r *Reader) SetMaxWindowBits(max int) {
 	}
 }
 
-func (r *Reader) resetForNextMember() {
-	buf := r.buf
-	ringbuffer := r.ringbuffer
-	contextMap := r.contextMap
-	distContextMap := r.distContextMap
-	contextModes := r.contextModes
-	blockTypeTrees := r.blockTypeTrees
-	blockLenTrees := r.blockLenTrees
-	literalHGroup := r.literalHGroup
-	insertCopyHGroup := r.insertCopyHGroup
-	distanceHGroup := r.distanceHGroup
-	src := r.src
-	in := r.in
-	maxWindowBits := r.maxWindowBits
+func (r *Reader) decodeError() error {
+	if r.errorCode == decoderErrorWindowBitsLimit {
+		return ErrWindowBitsLimitExceeded
+	}
+	return decodeError(r.errorCode)
+}
 
-	*r = Reader{}
-
-	r.buf = buf
-	r.ringbuffer = ringbuffer
-	r.contextMap = contextMap
-	r.distContextMap = distContextMap
-	r.contextModes = contextModes
-	r.blockTypeTrees = blockTypeTrees
-	r.blockLenTrees = blockLenTrees
-	r.literalHGroup = literalHGroup
-	r.insertCopyHGroup = insertCopyHGroup
-	r.distanceHGroup = distanceHGroup
-	r.maxWindowBits = maxWindowBits
-
-	decoderStateInit(r)
-	r.src = src
-	r.in = in
+// DecodeBlock consumes the entire input supplied by ResetBytes. Unlike Read,
+// it can grow the destination and knows that no more input will arrive.
+func (r *Reader) DecodeBlock(dst []byte, limit int) ([]byte, error) {
+	out := output{dst: dst[:0], limit: limit}
+	for {
+		switch r.decodeMember(&out) {
+		case decoderResultSuccess:
+			if len(r.in) == 0 {
+				return out.dst, nil
+			}
+			r.reset(nil, r.in)
+		case decoderResultError:
+			return nil, r.decodeError()
+		case decoderResultNeedsMoreOutput:
+			return nil, ErrOutputLimitExceeded
+		case decoderResultNeedsMoreInput:
+			return nil, io.ErrUnexpectedEOF
+		default:
+			return nil, errInvalidState
+		}
+	}
 }
 
 func (r *Reader) Read(p []byte) (n int, err error) {
@@ -187,21 +126,16 @@ func (r *Reader) Read(p []byte) (n int, err error) {
 		}
 
 		if r.state == stateDone && !decoderHasMoreOutput(r) {
-			r.resetForNextMember()
+			r.reset(r.src, r.in)
 		}
 
 		if len(p) == 0 {
 			return 0, nil
 		}
 
-		var written uint
-		in_len := uint(len(r.in))
-		out_len := uint(len(p))
-		in_remaining := in_len
-		out_remaining := out_len
-		result := decoderDecompressStream(r, &in_remaining, &r.in, &out_remaining, &p)
-		written = out_len - out_remaining
-		n = int(written)
+		out := output{dst: p[:0], limit: len(p)}
+		result := r.decodeMember(&out)
+		n = len(out.dst)
 
 		switch result {
 		case decoderResultSuccess:
@@ -212,17 +146,13 @@ func (r *Reader) Read(p []byte) (n int, err error) {
 			}
 			continue
 		case decoderResultError:
-			code := decoderGetErrorCode(r)
-			if code == decoderErrorWindowBitsLimit {
-				return n, ErrWindowBitsLimitExceeded
-			}
-			return n, decodeError(code)
+			return n, r.decodeError()
 		case decoderResultNeedsMoreOutput:
 			if n == 0 {
 				return 0, io.ErrShortBuffer
 			}
 			return n, nil
-		case decoderNeedsMoreInput:
+		case decoderResultNeedsMoreInput:
 		}
 
 		if len(r.in) != 0 {
