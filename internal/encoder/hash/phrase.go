@@ -1,0 +1,95 @@
+package hash
+
+import (
+	"encoding/binary"
+
+	"github.com/nijaru/brotli/internal/common"
+)
+
+// PhraseIndex identifies the two-stage Q5–6 matcher.
+const PhraseIndex = 8
+
+// For a four-byte copy only the closest occurrence matters. Give it one
+// slot and spend the search budget on phrases sharing a fifth byte.
+// Extending the hash rather than the search distinguishes continuations
+// of frequent prefixes without walking all their recent occurrences.
+type phraseIndex[R positionRow] struct {
+	hasherCommon
+	short []uint32
+	long  positionRows[R]
+	shift uint
+}
+
+func (*phraseIndex[R]) HashTypeLength() uint             { return 5 }
+func (*phraseIndex[R]) StoreLookahead() uint             { return 5 }
+func (*phraseIndex[R]) Initialize(*common.EncoderParams) {}
+func (*phraseIndex[R]) PrepareDistanceCache([]int)       {} // Only the four base distances.
+
+func (h *phraseIndex[R]) Prepare(oneShot bool, size uint, _ []byte) {
+	bits := 15
+	if oneShot && size <= 1<<15 {
+		bits = 12
+		if size <= 1<<12 {
+			bits = 10
+		}
+	}
+	h.shift = uint(32 - bits)
+	if cap(h.short) < 2<<bits {
+		h.short = make([]uint32, 2<<bits)
+	} else {
+		h.short = h.short[:2<<bits]
+		clear(h.short)
+	}
+	h.long.reset(1 << bits)
+}
+
+func (h *phraseIndex[R]) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
+	const tail = 4
+	if pos+size > tail {
+		h.StoreRange(data, mask, pos-min(pos, tail), min(pos, pos+size-tail))
+	}
+}
+
+func (h *phraseIndex[R]) keys(p []byte) (uint32, uint32) {
+	prefix := binary.LittleEndian.Uint32(p) * KHashMul32
+	return prefix >> (h.shift - 1), (prefix + uint32(p[4])*0x9e3779b9) >> h.shift
+}
+
+// Sparse probes in literal runs only populate the direct index.
+func (h *phraseIndex[R]) Store(data []byte, mask, pos uint) {
+	a, _ := h.keys(data[pos&mask:])
+	h.short[a] = uint32(pos + 1)
+}
+
+func (h *phraseIndex[R]) StoreRange(data []byte, mask, start, end uint) {
+	for i := start; i < end; i++ {
+		a, b := h.keys(data[i&mask:])
+		h.short[a] = uint32(i + 1)
+		h.long.add(b, i)
+	}
+}
+
+func (h *phraseIndex[R]) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, maxLen, maxBack, gap, maxDistance uint, out *SearchResult) {
+	cur := pos & mask
+	initial := out.Score
+	out.Len, out.Len_code_delta = 0, 0
+	a, b := h.keys(data[cur:])
+	last := h.short[a]
+	h.short[a] = uint32(pos + 1) // Zero marks an unused slot.
+	best := checkRecent(data, mask, cache[:4], pos, maxLen, maxBack, 0, out)
+	if best < 5 && last != 0 {
+		prev := uint(last - 1)
+		distance := pos - prev
+		if distance != 0 && distance <= maxBack && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(data[cur:]) {
+			if score := backwardReferenceScore(4, distance); score > out.Score {
+				best = 4
+				out.Len, out.Distance, out.Score = 4, distance, score
+			}
+		}
+	}
+	probeRow(data, mask, pos, maxLen, maxBack, best, out, &h.long, b, 5)
+	h.long.add(b, pos)
+	if out.Score == initial {
+		h.searchDictionary(dict, data[cur:], maxLen, maxBack+gap, maxDistance, out, false)
+	}
+}

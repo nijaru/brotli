@@ -66,7 +66,7 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 	var freq [256]uint32
 	samples := 0
 	// Sample literal prices for the exhaustive lazy parsers. Only the
-	// dual index also spends extra lookahead on marginal insert costs.
+	// two-index matchers spend extra lookahead on marginal insert costs.
 	adaptive := s.Params.Quality >= MinQualityForExtensiveReferenceSearch
 	h := s.Hasher_
 	p := &s.Params
@@ -128,7 +128,7 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 			}
 			h.FindLongestMatch(&p.Dictionary, data, mask, cache, pos+1, end-pos-1, min(pos+1, window), 0, p.Dist.Max_distance, ahead)
 			penalty := uint(175)
-			if p.Hasher.Type_ == dualIndexType && insert >= 6 {
+			if (p.Hasher.Type_ == dualIndexType || p.Hasher.Type_ == phraseIndexType) && insert >= 6 {
 				penalty = delayPenalty(insert)
 			}
 			if ahead.Score < current.Score+penalty {

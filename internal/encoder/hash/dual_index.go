@@ -29,7 +29,9 @@ type positionRows[R positionRow] struct {
 }
 
 func (r *positionRows[R]) reset(keys int) {
-	if len(r.counts) == keys {
+	if cap(r.counts) >= keys {
+		r.counts = r.counts[:keys]
+		r.positions = r.positions[:keys]
 		clear(r.counts)
 		return
 	}

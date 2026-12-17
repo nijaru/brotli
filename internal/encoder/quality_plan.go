@@ -101,6 +101,11 @@ func (p Plan) hasher(size uint) common.HasherParams {
 		if wide && q == 3 {
 			h.Type_ = 35
 		}
+	case q <= 6 && !wide && win > 16 && !long:
+		// One direct four-byte candidate plus 8 or 16 five-byte candidates.
+		// Large streams benefit more from the deeper five-byte table below.
+		h.Type_ = phraseIndexType
+		h.Block_bits = q - 2
 	case q >= 7 && !wide && win > 16:
 		h.Type_ = dualIndexType
 		h.Bucket_bits = 15

@@ -244,6 +244,15 @@ func newHasher(p common.HasherParams) Handle {
 		return &h5{}
 	case 6:
 		return &h6{}
+	case PhraseIndex:
+		switch p.Block_bits {
+		case 3:
+			return &phraseIndex[[8]uint32]{}
+		case 4:
+			return &phraseIndex[[16]uint32]{}
+		default:
+			panic("invalid phrase index depth")
+		}
 	case DualIndex:
 		switch p.Block_bits {
 		case 3:

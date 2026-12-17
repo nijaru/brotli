@@ -17,25 +17,27 @@ func TestStreamingHistoryWrap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var output bytes.Buffer
-	w := NewWriterOptions(&output, WriterOptions{Quality: 9, LGWin: 17})
-	steps := [...]int{65531, 1, 3, 5, 65497}
-	for pos, i := 0, 0; pos < len(src); i++ {
-		end := min(len(src), pos+steps[i%len(steps)])
-		if _, err := w.Write(src[pos:end]); err != nil {
+	for _, q := range []int{5, 6, 9} {
+		var output bytes.Buffer
+		w := NewWriterOptions(&output, WriterOptions{Quality: q, LGWin: 17})
+		steps := [...]int{65531, 1, 3, 5, 65497}
+		for pos, i := 0, 0; pos < len(src); i++ {
+			end := min(len(src), pos+steps[i%len(steps)])
+			if _, err := w.Write(src[pos:end]); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			pos = end
+		}
+		if err := w.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := w.Flush(); err != nil {
-			t.Fatal(err)
+		got, err := io.ReadAll(upstream.NewReader(&output))
+		if err != nil || !bytes.Equal(got, src) {
+			t.Fatalf("Q%d decoded %d bytes: %v", q, len(got), err)
 		}
-		pos = end
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	got, err := io.ReadAll(upstream.NewReader(&output))
-	if err != nil || !bytes.Equal(got, src) {
-		t.Fatalf("decoded %d bytes: %v", len(got), err)
 	}
 }
 
