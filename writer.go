@@ -16,10 +16,9 @@ const (
 
 // Operations that can be performed by streaming encoder.
 const (
-	operationProcess      = 0
-	operationFlush        = 1
-	operationFinish       = 2
-	operationEmitMetadata = 3
+	operationProcess = 0
+	operationFlush   = 1
+	operationFinish  = 2
 )
 
 // WriterOptions configures Writer. Its fields match upstream
@@ -180,7 +179,7 @@ func (w *Writer) Flush() error {
 	return err
 }
 
-// Close flushes remaining data to the decorated writer.
+// Close finishes the compressed stream without closing the underlying writer.
 func (w *Writer) Close() error {
 	// If stream is already closed, it is reported by `writeChunk`.
 	_, err := w.writeChunk(nil, operationFinish)
@@ -210,8 +209,7 @@ func (w *Writer) WriteByte(c byte) error {
 	return err
 }
 
-// ReadFrom implements io.ReaderFrom to stream uncompressed bytes directly from r
-// and write compressed bytes to the underlying destination.
+// ReadFrom compresses bytes from r until EOF or the first error. Call Close to finish the stream.
 // This allows io.Copy(w, r) to achieve zero heap allocations in steady state.
 func (w *Writer) ReadFrom(r io.Reader) (n int64, err error) {
 	buf := copyBufPool.Get().(*[32768]byte)

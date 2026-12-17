@@ -1018,22 +1018,6 @@ func (s *compressedSize) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func BenchmarkCompareUpstreamBrotli(b *testing.B) {
-	opticks, err := os.ReadFile("testdata/Isaac.Newton-Opticks.txt")
-	if err != nil {
-		b.Fatal(err)
-	}
-
-	for _, lvl := range []int{0, 6, 9} {
-		b.Run(fmt.Sprintf("Nijaru/Q%d", lvl), func(b *testing.B) {
-			benchmarkWriter(b, opticks, NewWriterLevel(io.Discard, lvl))
-		})
-		b.Run(fmt.Sprintf("Upstream/Q%d", lvl), func(b *testing.B) {
-			benchmarkWriter(b, opticks, andybrotli.NewWriterLevel(io.Discard, lvl))
-		})
-	}
-}
-
 func TestLargeWindowInterop(t *testing.T) {
 	path, err := exec.LookPath("brotli")
 	if err != nil {

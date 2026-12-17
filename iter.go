@@ -24,14 +24,9 @@ func (r *Reader) Lines() iter.Seq2[string, error] {
 	}
 }
 
-// Chunks returns a zero-allocation iterator that yields decompressed chunks of data
-// of up to size bytes along with any error encountered during decompression.
-//
-// To achieve zero allocations in the hot loop, the yielded byte slice is a sub-slice
-// of the iterator's internal buffer. The yielded slice is only valid during the
-// current iteration; if the caller needs to retain the data, they must copy it.
-//
-// If size is less than or equal to 0, it yields an error immediately.
+// Chunks yields up to size decoded bytes at a time, followed by any read
+// error. It reuses one buffer: copy a chunk to keep it past the current
+// iteration. A nonpositive size yields an error.
 func (r *Reader) Chunks(size int) iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
 		if size <= 0 {
@@ -42,7 +37,6 @@ func (r *Reader) Chunks(size int) iter.Seq2[[]byte, error] {
 		for {
 			n, err := r.Read(buf)
 			if n > 0 {
-				// Yield slice directly without copying for zero-allocation performance.
 				if !yield(buf[:n], nil) {
 					return
 				}

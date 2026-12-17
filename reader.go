@@ -35,8 +35,7 @@ func validateMaxWindowBits(max int) error {
 	return nil
 }
 
-// Reader wraps the internal decoder.Reader for API encapsulation,
-// allowing clients to use it as a standard io.Reader.
+// Reader decompresses consecutive Brotli members from a stream.
 type Reader struct {
 	dec     decoder.Reader
 	limit   int64
@@ -76,8 +75,7 @@ func (r *Reader) readLimited(p []byte) (int, error) {
 	return n, err
 }
 
-// WriteTo implements io.WriterTo to stream decompressed bytes directly into w.
-// This allows io.Copy(w, r) to achieve zero heap allocations in steady state.
+// WriteTo copies decoded bytes to w until EOF or the first error.
 func (r *Reader) WriteTo(w io.Writer) (n int64, err error) {
 	buf := copyBufPool.Get().(*[32768]byte)
 	defer copyBufPool.Put(buf)
@@ -106,21 +104,15 @@ func (r *Reader) WriteTo(w io.Writer) (n int64, err error) {
 	}
 }
 
-// Reset discards the Reader's state and makes it equivalent to the result of
-// its original state from NewReader, but reading from src instead.
-// This permits reusing a Reader rather than allocating a new one.
-// The configured output and window-bits limits, if any, are preserved and apply
-// to the new stream.
+// Reset starts reading from src, preserving the configured output and
+// window limits. The output count starts over.
 func (r *Reader) Reset(src io.Reader) error {
 	r.read = 0
 	return r.dec.Reset(src)
 }
 
-// ResetBytes discards the Reader's state and makes it equivalent to the result of
-// its original state from NewReader, but reading from the provided slice instead.
-// This permits reusing a Reader without allocating a bytes.Reader or copying input data.
-// The configured output and window-bits limits, if any, are preserved and apply
-// to the new stream.
+// ResetBytes is like Reset but borrows src without copying it. Do not
+// modify src until reading finishes or the reader is reset.
 func (r *Reader) ResetBytes(src []byte) {
 	r.read = 0
 	r.dec.ResetBytes(src)

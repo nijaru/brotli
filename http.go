@@ -58,8 +58,8 @@ func HTTPCompressorWithLevel(w http.ResponseWriter, r *http.Request, level int) 
 	return wc
 }
 
-// HTTPCompressorWithError is the strict, RFC-correct form of
-// HTTPCompressorWithLevel. It returns ErrNoAcceptableEncoding when the request
+// HTTPCompressorWithError negotiates br, gzip, or identity and adds
+// Vary: Accept-Encoding. It returns ErrNoAcceptableEncoding when the request
 // rejects identity and none of the supported content encodings are acceptable.
 // Callers should respond with 406 Not Acceptable in that case.
 func HTTPCompressorWithError(w http.ResponseWriter, r *http.Request, level int) (io.WriteCloser, error) {

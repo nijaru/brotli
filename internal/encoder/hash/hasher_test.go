@@ -95,7 +95,7 @@ func pseudoRandom(n int) []byte {
 }
 
 func BenchmarkStoreRangeForgetful(b *testing.B) {
-	// Q7/Q8 configuration: 1 bank, 16-bit slot index, 15-bit buckets.
+	// Small-window Q7/Q8: 1 bank, 16-bit slot index, 15-bit buckets.
 	h := &hashForgetfulChain{
 		bucketBits: 15,
 		numBanks:   1,
@@ -122,8 +122,8 @@ func BenchmarkStoreRangeForgetful(b *testing.B) {
 // table state (num[] and buckets[]) to sequential Store calls.
 func TestStoreRangeParity(t *testing.T) {
 	for name, params := range map[string]common.HasherParams{
-		"Q8": {Bucket_bits: 15, Block_bits: 7},
-		"Q5": {Bucket_bits: 15, Block_bits: 4},
+		"depth128": {Bucket_bits: 15, Block_bits: 7},
+		"depth16":  {Bucket_bits: 15, Block_bits: 4},
 	} {
 		params := params
 		e := &common.EncoderParams{Hasher: params}
@@ -175,7 +175,7 @@ func TestStoreRangeParity(t *testing.T) {
 
 // TestForgetfulChainStoreRangeParity verifies the unrolled StoreRange
 // produces identical table state to sequential Store calls, including the
-// 512-bank Q9 configuration where lanes can share a bank.
+// 512-bank small-window Q9 configuration where lanes can share a bank.
 func TestForgetfulChainStoreRangeParity(t *testing.T) {
 	for _, cfg := range []struct {
 		name     string
@@ -183,7 +183,7 @@ func TestForgetfulChainStoreRangeParity(t *testing.T) {
 		bankBits uint
 	}{
 		{"Q7-oneBank", 1, 16},
-		{"Q9-fiftyOneTwoBanks", 512, 9},
+		{"Q9-512Banks", 512, 9},
 	} {
 		cfg := cfg
 		t.Run(cfg.name, func(t *testing.T) {

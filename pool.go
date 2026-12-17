@@ -44,20 +44,17 @@ func PutWriter(w *Writer) {
 	defaultWriterPool.Put(w)
 }
 
-// GetReader retrieves a (*Reader) from a package-level pool and resets it
-// to read from src, eliminating initial allocation overhead.
+// GetReader checks out a pooled Reader and resets it to read from src.
 func GetReader(src io.Reader) *Reader {
 	return defaultReaderPool.Get(src)
 }
 
-// GetReaderBytes retrieves a (*Reader) from a package-level pool and resets it
-// to read from the provided slice, eliminating all allocation overhead.
+// GetReaderBytes checks out a pooled Reader. It borrows src as in [Reader.ResetBytes].
 func GetReaderBytes(src []byte) *Reader {
 	return defaultReaderPool.GetBytes(src)
 }
 
-// PutReader returns a Reader to the package-level default pool.
-// Before returning it, the source is cleared to prevent memory leaks.
+// PutReader releases r to the package pool. Do not use r after returning it.
 func PutReader(r *Reader) {
 	defaultReaderPool.Put(r)
 }
@@ -109,8 +106,8 @@ func (p *WriterPool) Put(w *Writer) {
 	p.pool.Put(w)
 }
 
-// ReaderPool manages a thread-safe pool of Reader instances to eliminate heap
-// allocations during decompressor instantiation under high concurrency.
+// ReaderPool reuses decoder workspaces across streams. The pool is safe for
+// concurrent use; each checked-out Reader belongs to one caller.
 type ReaderPool struct {
 	pool sync.Pool
 }
@@ -132,8 +129,7 @@ func (p *ReaderPool) Get(src io.Reader) *Reader {
 	return r
 }
 
-// GetBytes retrieves a Reader from the pool and resets it to read from the provided slice.
-// If the pool is empty, a new Reader is allocated.
+// GetBytes is like Get but borrows src as in [Reader.ResetBytes].
 func (p *ReaderPool) GetBytes(src []byte) *Reader {
 	v := p.pool.Get()
 	if v == nil {
@@ -146,8 +142,7 @@ func (p *ReaderPool) GetBytes(src []byte) *Reader {
 	return r
 }
 
-// Put returns the Reader to the pool.
-// Before returning it, it resets the source to nil to prevent memory leaks.
+// Put clears the source and limits before pooling r. Do not use r after Put.
 func (p *ReaderPool) Put(r *Reader) {
 	if r == nil {
 		return
