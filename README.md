@@ -145,6 +145,15 @@ qualities 0, 6, and 9:
 go test -run '^$' -bench '^BenchmarkCompareUpstreamBrotli$' -benchmem -count=6 .
 ```
 
+Compare encoding time and compressed size across text, structured logs,
+random bytes, repeated patterns, and a larger mixed input. Compare levels
+at similar compressed sizes rather than assuming equal quality numbers
+produce equal compression:
+
+```sh
+go test -run '^$' -bench '^BenchmarkFrontier$/././^Q[5-9]$' -benchmem .
+```
+
 Measure block decoding with a fresh or exact-size destination:
 
 ```sh

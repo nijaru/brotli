@@ -101,6 +101,12 @@ func (p Plan) hasher(size uint) common.HasherParams {
 		if wide && q == 3 {
 			h.Type_ = 35
 		}
+	case q == 9 && !wide && win > 16:
+		h.Type_ = 9
+		h.Hash_len = 4
+		if long {
+			h.Hash_len = 5
+		}
 	case win <= 16:
 		switch {
 		case q < 7:

@@ -1,10 +1,6 @@
 package encoder
 
-import (
-	"sync"
-
-	"github.com/nijaru/brotli/internal/common"
-)
+import "github.com/nijaru/brotli/internal/common"
 
 /* Copyright 2013 Google Inc. All Rights Reserved.
 
@@ -37,194 +33,85 @@ func computeDistanceCode(distance uint, max_distance uint, dist_cache []int) uin
 	return distance + common.NumDistanceShortCodes - 1
 }
 
-var hasherSearchResultPool sync.Pool
-
-func createBackwardReferences(
-	num_bytes uint,
-	position uint,
-	ringbuffer []byte,
-	ringbuffer_mask uint,
-	params *common.EncoderParams,
-	handle Handle,
-	dist_cache []int,
-	last_insert_len *uint,
-	commands *[]Command,
-	num_literals *uint,
-) {
-	var max_backward_limit uint = common.MaxBackwardLimit(params.Lgwin)
-	var insert_length uint = *last_insert_len
-	var pos_end uint = position + num_bytes
-	var store_end uint
-	if num_bytes >= handle.StoreLookahead() {
-		store_end = position + num_bytes - handle.StoreLookahead() + 1
-	} else {
-		store_end = position
+// parseLazy advances the stream's match index and emits commands. A lookup
+// also indexes its position, so a winning lookahead becomes the current
+// candidate without searching (or inserting) that position twice.
+func (s *State) parseLazy(data []byte, mask, pos, size uint) {
+	const minScore = ScoreBase + 100
+	const delayCost = 175
+	h := s.Hasher_
+	p := &s.Params
+	cache := s.DistCache[:]
+	h.PrepareDistanceCache(cache)
+	current, ahead := &s.candidates[0], &s.candidates[1]
+	window := common.MaxBackwardLimit(p.Lgwin)
+	end := pos + size
+	keyLen, lookahead := h.HashTypeLength(), h.StoreLookahead()
+	storeEnd := pos
+	if size >= lookahead {
+		storeEnd = end - lookahead + 1
 	}
-	var random_heuristics_window_size uint = literalSpreeLengthForSparseSearch(params)
-	var apply_random_heuristics uint = position + random_heuristics_window_size
-	var gap uint = 0
-	/* Set maximum distance, see section 9.1. of the spec. */
-
-	const kMinScore uint = ScoreBase + 100
-
-	/* For speed up heuristics for random data. */
-
-	/* Minimum score to accept a backward reference. */
-	handle.PrepareDistanceCache(dist_cache)
-	sr2, _ := hasherSearchResultPool.Get().(*SearchResult)
-	if sr2 == nil {
-		sr2 = &SearchResult{}
-	}
-	sr, _ := hasherSearchResultPool.Get().(*SearchResult)
-	if sr == nil {
-		sr = &SearchResult{}
-	}
-
-	for position+handle.HashTypeLength() < pos_end {
-		var max_length uint = pos_end - position
-		var max_distance uint = min(position, max_backward_limit)
-		sr.Len = 0
-		sr.Len_code_delta = 0
-		sr.Distance = 0
-		sr.Score = kMinScore
-		handle.FindLongestMatch(
-			&params.Dictionary,
-			ringbuffer,
-			ringbuffer_mask,
-			dist_cache,
-			position,
-			max_length,
-			max_distance,
-			gap,
-			params.Dist.Max_distance,
-			sr,
-		)
-		if sr.Score > kMinScore {
-			/* Found a match. Let's look for something even better ahead. */
-			var delayed_backward_references_in_row int = 0
-			max_length--
-			for ; ; max_length-- {
-				var cost_diff_lazy uint = 175
-				if params.Quality < MinQualityForExtensiveReferenceSearch {
-					sr2.Len = min(sr.Len-1, max_length)
-				} else {
-					sr2.Len = 0
+	spree := literalSpreeLengthForSparseSearch(p)
+	sparseAt := pos + spree
+	insert := s.LastInsertLen
+	for pos+keyLen < end {
+		*current = SearchResult{Score: minScore}
+		h.FindLongestMatch(&p.Dictionary, data, mask, cache, pos, end-pos, min(pos, window), 0, p.Dist.Max_distance, current)
+		if current.Score <= minScore {
+			pos++
+			insert++
+			if pos > sparseAt {
+				// Progressively thin the index during long literal runs.
+				stride := uint(2)
+				if pos > sparseAt+16*spree {
+					stride = 8
+				} else if pos > sparseAt+4*spree {
+					stride = 4
 				}
-				sr2.Len_code_delta = 0
-				sr2.Distance = 0
-				sr2.Score = kMinScore
-				max_distance = min(position+1, max_backward_limit)
-				handle.FindLongestMatch(
-					&params.Dictionary,
-					ringbuffer,
-					ringbuffer_mask,
-					dist_cache,
-					position+1,
-					max_length,
-					max_distance,
-					gap,
-					params.Dist.Max_distance,
-					sr2,
-				)
-				if sr2.Score >= sr.Score+cost_diff_lazy {
-					/* Ok, let's just write one byte for now and start a match from the
-					   next byte. */
-					position++
-
-					insert_length++
-					*sr = *sr2
-					delayed_backward_references_in_row++
-					if delayed_backward_references_in_row < 4 &&
-						position+handle.HashTypeLength() < pos_end {
-						continue
-					}
+				stop := min(pos+4*stride, end-max(lookahead-1, stride))
+				for pos < stop {
+					h.Store(data, mask, pos)
+					pos += stride
+					insert += stride
 				}
+			}
+			continue
+		}
 
+		for delay := 0; delay < 4 && pos+keyLen < end; delay++ {
+			*ahead = SearchResult{Score: minScore}
+			if p.Quality < MinQualityForExtensiveReferenceSearch {
+				ahead.Len = min(current.Len-1, end-pos-1)
+			}
+			h.FindLongestMatch(&p.Dictionary, data, mask, cache, pos+1, end-pos-1, min(pos+1, window), 0, p.Dist.Max_distance, ahead)
+			if ahead.Score < current.Score+delayCost {
 				break
 			}
-
-			apply_random_heuristics = position + 2*sr.Len + random_heuristics_window_size
-			max_distance = min(position, max_backward_limit)
-			{
-				/* The first 16 codes are special short-codes,
-				   and the minimum offset is 1. */
-				var distance_code uint = computeDistanceCode(sr.Distance, max_distance+gap, dist_cache)
-				if (sr.Distance <= (max_distance + gap)) && distance_code > 0 {
-					dist_cache[3] = dist_cache[2]
-					dist_cache[2] = dist_cache[1]
-					dist_cache[1] = dist_cache[0]
-					dist_cache[0] = int(sr.Distance)
-					handle.PrepareDistanceCache(dist_cache)
-				}
-
-				*commands = append(
-					*commands,
-					MakeCommand(
-						&params.Dist,
-						insert_length,
-						sr.Len,
-						sr.Len_code_delta,
-						distance_code,
-					),
-				)
-			}
-
-			*num_literals += insert_length
-			insert_length = 0
-			/* Put the hash keys into the table, if there are enough bytes left.
-			   Depending on the hasher implementation, it can push all positions
-			   in the given range or only a subset of them.
-			   Avoid hash poisoning with RLE data. */
-			{
-				var range_start uint = position + 2
-				var range_end uint = min(position+sr.Len, store_end)
-				if sr.Distance < sr.Len>>2 {
-					range_start = min(range_end, max(range_start, position+sr.Len-(sr.Distance<<2)))
-				}
-
-				handle.StoreRange(ringbuffer, ringbuffer_mask, range_start, range_end)
-			}
-
-			position += sr.Len
-		} else {
-			insert_length++
-			position++
-
-			/* If we have not seen matches for a long time, we can skip some
-			   match lookups. Unsuccessful match lookups are very very expensive
-			   and this kind of a heuristic speeds up compression quite
-			   a lot. */
-			if position > apply_random_heuristics {
-				/* Going through uncompressible data, jump. */
-				if position > apply_random_heuristics+4*random_heuristics_window_size {
-					var kMargin uint = max(handle.StoreLookahead()-1, 4)
-					/* It is quite a long time since we saw a copy, so we assume
-					   that this data is not compressible, and store hashes less
-					   often. Hashes of non compressible data are less likely to
-					   turn out to be useful in the future, too, so we store less of
-					   them to not to flood out the hash table of good compressible
-					   data. */
-
-					var pos_jump uint = min(position+16, pos_end-kMargin)
-					for ; position < pos_jump; position += 4 {
-						handle.Store(ringbuffer, ringbuffer_mask, position)
-						insert_length += 4
-					}
-				} else {
-					var kMargin uint = max(handle.StoreLookahead()-1, 2)
-					var pos_jump uint = min(position+8, pos_end-kMargin)
-					for ; position < pos_jump; position += 2 {
-						handle.Store(ringbuffer, ringbuffer_mask, position)
-						insert_length += 2
-					}
-				}
-			}
+			pos++
+			insert++
+			current, ahead = ahead, current
 		}
+
+		length, distance := current.Len, current.Distance
+		maxBack := min(pos, window)
+		code := computeDistanceCode(distance, maxBack, cache)
+		if distance <= maxBack && code != 0 {
+			cache[3], cache[2], cache[1], cache[0] = cache[2], cache[1], cache[0], int(distance)
+			h.PrepareDistanceCache(cache)
+		}
+		s.Commands = append(s.Commands, MakeCommand(&p.Dist, insert, length, current.Len_code_delta, code))
+		s.NumLiterals += insert
+		insert = 0
+		sparseAt = pos + 2*length + spree
+
+		// Retain just the tail of highly periodic copies. Repeated inserts
+		// would evict useful history without adding new contexts.
+		first, last := pos+2, min(pos+length, storeEnd)
+		if distance < length>>2 {
+			first = min(last, max(first, pos+length-4*distance))
+		}
+		h.StoreRange(data, mask, first, last)
+		pos += length
 	}
-
-	insert_length += pos_end - position
-	*last_insert_len = insert_length
-
-	hasherSearchResultPool.Put(sr)
-	hasherSearchResultPool.Put(sr2)
+	s.LastInsertLen = insert + end - pos
 }

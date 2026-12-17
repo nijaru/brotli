@@ -1024,36 +1024,12 @@ func BenchmarkCompareUpstreamBrotli(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	bench := func(b *testing.B, w interface {
-		io.WriteCloser
-		Reset(io.Writer)
-	}) {
-		b.ReportAllocs()
-		b.SetBytes(int64(len(opticks)))
-		var size compressedSize
-		encode := func() {
-			size = 0
-			w.Reset(&size)
-			if _, err := w.Write(opticks); err != nil {
-				b.Fatal(err)
-			}
-			if err := w.Close(); err != nil {
-				b.Fatal(err)
-			}
-		}
-		encode() // Allocate reusable state before timing steady-state compression.
-		for b.Loop() {
-			encode()
-		}
-		b.ReportMetric(float64(size), "compressed-B/op")
-	}
-
 	for _, lvl := range []int{0, 6, 9} {
 		b.Run(fmt.Sprintf("Nijaru/Q%d", lvl), func(b *testing.B) {
-			bench(b, NewWriterLevel(io.Discard, lvl))
+			benchmarkWriter(b, opticks, NewWriterLevel(io.Discard, lvl))
 		})
 		b.Run(fmt.Sprintf("Upstream/Q%d", lvl), func(b *testing.B) {
-			bench(b, andybrotli.NewWriterLevel(io.Discard, lvl))
+			benchmarkWriter(b, opticks, andybrotli.NewWriterLevel(io.Discard, lvl))
 		})
 	}
 }

@@ -22,6 +22,7 @@ type State struct {
 
 	Params           common.EncoderParams
 	Hasher_          Handle
+	candidates       [2]SearchResult
 	InputPos         uint64
 	Ringbuffer_      common.RingBuffer
 	Commands         []Command

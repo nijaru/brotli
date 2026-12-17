@@ -306,6 +306,8 @@ func NewHasher(typ int) Handle {
 		return &h5{}
 	case 6:
 		return &h6{}
+	case 9:
+		return &dualIndex{}
 	case 10:
 		return &H10{}
 	case 35:

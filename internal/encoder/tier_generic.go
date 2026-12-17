@@ -883,7 +883,7 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 	} else if s.Params.Quality == 11 {
 		createHqZopfliBackwardReferences(uint(bytes), uint(wrappedLastProcessedPos), data, uint(mask), &s.Params, s.Hasher_, s.DistCache[:], &s.LastInsertLen, &s.Commands, &s.NumLiterals, &s.ZopfliNodes, &s.ZopfliMatches, &s.ZopfliNumMatches, &s.ZopfliLiteralCosts, &s.ZopfliCostDist)
 	} else {
-		createBackwardReferences(uint(bytes), uint(wrappedLastProcessedPos), data, uint(mask), &s.Params, s.Hasher_, s.DistCache[:], &s.LastInsertLen, &s.Commands, &s.NumLiterals)
+		s.parseLazy(data, uint(mask), uint(wrappedLastProcessedPos), uint(bytes))
 	}
 
 	{

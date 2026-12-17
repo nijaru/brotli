@@ -107,16 +107,14 @@ func (h *bucketHasher[W]) PrepareDistanceCache(cache []int) {
 	prepareDistanceCache(cache, h.params.Num_last_distances_to_check)
 }
 
-func (h *bucketHasher[W]) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint,
-	cache []int, pos, maxLen, maxBack, gap, maxDistance uint, out *SearchResult,
-) {
+func checkRecent(data []byte, mask uint, cache []int, pos, maxLen, maxBack, bestLen uint, out *SearchResult) uint {
 	cur := pos & mask
-	initialScore, bestLen := out.Score, out.Len
-	out.Len, out.Len_code_delta = 0, 0
-
 	// Recent distances have cheaper codes, so even a two-byte match can win.
-	for i, d := range cache[:h.params.Num_last_distances_to_check] {
+	for i, d := range cache {
 		distance := uint(d)
+		if bestLen >= maxLen {
+			break
+		}
 		if distance == 0 || distance > pos || distance > maxBack {
 			continue
 		}
@@ -137,6 +135,18 @@ func (h *bucketHasher[W]) FindLongestMatch(dict *common.EncoderDictionary, data 
 			out.Len, out.Distance, out.Score = n, distance, score
 		}
 	}
+
+	return bestLen
+}
+
+func (h *bucketHasher[W]) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint,
+	cache []int, pos, maxLen, maxBack, gap, maxDistance uint, out *SearchResult,
+) {
+	cur := pos & mask
+	initialScore, bestLen := out.Score, out.Len
+	out.Len, out.Len_code_delta = 0, 0
+
+	bestLen = checkRecent(data, mask, cache[:h.params.Num_last_distances_to_check], pos, maxLen, maxBack, bestLen, out)
 
 	key := h.key(data[cur:])
 	bucket := h.buckets[key<<h.blockBits:]
