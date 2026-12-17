@@ -1,6 +1,4 @@
-package decoder
-
-import "github.com/nijaru/brotli/internal/common"
+package common
 
 /* Copyright 2013 Google Inc. All Rights Reserved.
 
@@ -8,7 +6,8 @@ import "github.com/nijaru/brotli/internal/common"
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 */
 
-type CmdLutElement struct {
+// CommandPrefix describes the length fields and distance behavior of one Brotli command symbol.
+type CommandPrefix struct {
 	InsertLenExtraBits byte
 	CopyLenExtraBits   byte
 	DistanceCode       int8
@@ -17,7 +16,7 @@ type CmdLutElement struct {
 	CopyLenOffset      uint16
 }
 
-var kCmdLut = [common.NumCommandSymbols]CmdLutElement{
+var CommandPrefixes = [NumCommandSymbols]CommandPrefix{
 	{0x00, 0x00, 0, 0x00, 0x0000, 0x0002},
 	{0x00, 0x00, 0, 0x01, 0x0000, 0x0003},
 	{0x00, 0x00, 0, 0x02, 0x0000, 0x0004},

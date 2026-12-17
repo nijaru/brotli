@@ -1635,7 +1635,7 @@ func safeReadDistance(s *Reader, br *common.BitReader) bool {
 
 func readCommand(s *Reader, br *common.BitReader, insert *int) {
 	code, bits := readPrefix(s.htreeCommand, br)
-	cmd := kCmdLut[code]
+	cmd := common.CommandPrefixes[code]
 	ni, nc := uint32(cmd.InsertLenExtraBits), uint32(cmd.CopyLenExtraBits)
 	n := ni + nc
 	if n <= 17 {
@@ -1653,7 +1653,7 @@ func safeReadCommand(s *Reader, br *common.BitReader, insert *int) bool {
 	if !safeReadSymbol(s.htreeCommand, br, &code) {
 		return false
 	}
-	cmd := kCmdLut[code]
+	cmd := common.CommandPrefixes[code]
 	if !safeReadBitsMaybeZero(br, uint32(cmd.InsertLenExtraBits), &ins) ||
 		!safeReadBitsMaybeZero(br, uint32(cmd.CopyLenExtraBits), &copyExtra) {
 		br.RestoreState(&saved)
@@ -1663,7 +1663,7 @@ func safeReadCommand(s *Reader, br *common.BitReader, insert *int) bool {
 	return true
 }
 
-func (s *Reader) applyCommand(cmd CmdLutElement, ins, copyExtra uint32, insert *int) {
+func (s *Reader) applyCommand(cmd common.CommandPrefix, ins, copyExtra uint32, insert *int) {
 	s.distanceCode = int(cmd.DistanceCode)
 	s.distanceContext = int(cmd.Context)
 	s.distHtreeIndex = s.dist_contextMapSlice[s.distanceContext]

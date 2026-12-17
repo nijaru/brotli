@@ -13,7 +13,7 @@ func TestCommandExtraBits(t *testing.T) {
 	s.htreeCommand = tree
 	s.dist_contextMapSlice = []byte{0, 1, 2, 3}
 	input := []byte{0x26, 0xb5, 0x5f, 0xc3, 0x1a, 0x48, 0xe3, 0x91}
-	for code := range kCmdLut {
+	for code := range common.CommandPrefixes {
 		for i := range tree {
 			tree[i].Value = uint16(code)
 		}

@@ -98,15 +98,13 @@ func encodeMlen(length uint, bits *uint64, numbits *uint, nibblesbits *uint64) {
 	*bits = uint64(length) - 1
 }
 
-func storeCommandExtra(cmd *Command, storage_ix *uint, storage []byte) {
-	var copylen_code uint32 = CommandCopyLenCode(cmd)
-	var inscode uint16 = GetInsertLengthCode(uint(cmd.Insert_len_))
-	var copycode uint16 = GetCopyLengthCode(uint(copylen_code))
-	var insnumextra uint32 = GetInsertExtra(inscode)
-	var insextraval uint64 = uint64(cmd.Insert_len_) - uint64(GetInsertBase(inscode))
-	var copyextraval uint64 = uint64(copylen_code) - uint64(GetCopyBase(copycode))
-	var bits uint64 = copyextraval<<insnumextra | insextraval
-	WriteBits(uint(insnumextra+GetCopyExtra(copycode)), bits, storage_ix, storage)
+// The command prefix already identifies both length codes. Use the same
+// description as the decoder rather than recoding the two lengths.
+func commandExtra(cmd *Command) (uint, uint64) {
+	p := common.CommandPrefixes[cmd.Cmd_prefix_]
+	insert := cmd.Insert_len_ - uint32(p.InsertLenOffset)
+	copyExtra := CommandCopyLenCode(cmd) - uint32(p.CopyLenOffset)
+	return uint(p.InsertLenExtraBits + p.CopyLenExtraBits), uint64(copyExtra)<<p.InsertLenExtraBits | uint64(insert)
 }
 
 /*
@@ -1244,60 +1242,25 @@ func buildAndStoreBlockSwitchEntropyCodes(
 	)
 }
 
-/*
-Stores the next symbol with the entropy code of the current block type.
-
-	Updates the block type and block length at block boundaries.
-*/
-func storeSymbol(self *blockEncoder, symbol uint, storage_ix *uint, storage []byte) {
-	if self.block_len_ == 0 {
-		self.block_ix_++
-		var block_ix uint = self.block_ix_
-		var block_len uint32 = self.block_lengths_[block_ix]
-		var block_type byte = self.block_types_[block_ix]
-		self.block_len_ = uint(block_len)
-		self.entropy_ix_ = uint(block_type) * self.histogram_length_
-		storeBlockSwitch(&self.block_split_code_, block_len, block_type, false, storage_ix, storage)
-	}
-
-	self.block_len_--
-	{
-		var ix uint = self.entropy_ix_ + symbol
-		WriteBits(uint(self.depths_[ix]), uint64(self.bits_[ix]), storage_ix, storage)
-	}
+// A block switch is infrequent. Keep its control bits out of the payload path.
+func (e *blockEncoder) nextBlock(stride uint, pos *uint, dst []byte) {
+	e.block_ix_++
+	n, t := e.block_lengths_[e.block_ix_], e.block_types_[e.block_ix_]
+	e.block_len_ = uint(n)
+	e.entropy_ix_ = uint(t) * stride
+	storeBlockSwitch(&e.block_split_code_, n, t, false, pos, dst)
 }
 
-/*
-Stores the next symbol with the entropy code of the current block type and
-
-	context value.
-	Updates the block type and block length at block boundaries.
-*/
-func storeSymbolWithContext(
-	self *blockEncoder,
-	symbol uint,
-	context uint,
-	context_map []uint32,
-	storage_ix *uint,
-	storage []byte,
-	context_bits uint,
-) {
-	if self.block_len_ == 0 {
-		self.block_ix_++
-		var block_ix uint = self.block_ix_
-		var block_len uint32 = self.block_lengths_[block_ix]
-		var block_type byte = self.block_types_[block_ix]
-		self.block_len_ = uint(block_len)
-		self.entropy_ix_ = uint(block_type) << context_bits
-		storeBlockSwitch(&self.block_split_code_, block_len, block_type, false, storage_ix, storage)
+// storePrefix emits a Huffman symbol and its following extra bits together.
+// A command with two 24-bit length fields can exceed WriteBits' 56-bit limit.
+func (e *blockEncoder) storePrefix(ix, extra uint, value uint64, pos *uint, dst []byte) {
+	depth, bits := uint(e.depths_[ix]), uint64(e.bits_[ix])
+	if depth+extra > 56 {
+		WriteBits(depth, bits, pos, dst)
+		WriteBits(extra, value, pos, dst)
+		return
 	}
-
-	self.block_len_--
-	{
-		var histo_ix uint = uint(context_map[self.entropy_ix_+context])
-		var ix uint = histo_ix*self.histogram_length_ + symbol
-		WriteBits(uint(self.depths_[ix]), uint64(self.bits_[ix]), storage_ix, storage)
-	}
+	WriteBits(depth+extra, bits|value<<depth, pos, dst)
 }
 
 func buildAndStoreEntropyCodesLiteral(
@@ -1536,56 +1499,73 @@ func StoreMetaBlock(
 		storage_ix,
 		storage,
 	)
-	tree = nil
-
-	for _, cmd := range commands {
-		var cmd_code uint = uint(cmd.Cmd_prefix_)
-		storeSymbol(command_enc, cmd_code, storage_ix, storage)
-		storeCommandExtra(&cmd, storage_ix, storage)
-		if mb.Literal_context_map_size == 0 {
-			var j uint
-			for j = uint(cmd.Insert_len_); j != 0; j-- {
-				storeSymbol(literal_enc, uint(input[pos&mask]), storage_ix, storage)
-				pos++
-			}
-		} else {
-			var j uint
-			for j = uint(cmd.Insert_len_); j != 0; j-- {
-				var ctx uint = uint(common.GetContext(prev_byte, prev_byte2, literal_context_lut))
-				var literal byte = input[pos&mask]
-				storeSymbolWithContext(literal_enc, uint(literal), ctx, mb.Literal_context_map, storage_ix, storage, common.LiteralContextBits)
-				prev_byte2 = prev_byte
-				prev_byte = literal
-				pos++
-			}
-		}
-
-		pos += uint(CommandCopyLen(&cmd))
-		if CommandCopyLen(&cmd) != 0 {
-			prev_byte2 = input[(pos-2)&mask]
-			prev_byte = input[(pos-1)&mask]
-			if cmd.Cmd_prefix_ >= 128 {
-				var dist_code uint = uint(cmd.Dist_prefix_) & 0x3FF
-				var distnumextra uint32 = uint32(cmd.Dist_prefix_) >> 10
-				var distextra uint64 = uint64(cmd.Dist_extra_)
-				if mb.Distance_context_map_size == 0 {
-					storeSymbol(distance_enc, dist_code, storage_ix, storage)
-				} else {
-					var ctx uint = uint(CommandDistanceContext(&cmd))
-					storeSymbolWithContext(distance_enc, dist_code, ctx, mb.Distance_context_map, storage_ix, storage, common.DistanceContextBits)
-				}
-
-				WriteBits(uint(distnumextra), distextra, storage_ix, storage)
-			}
-		}
-	}
-
+	*storage_ix = emitCommands(input, pos, mask, prev_byte, prev_byte2, literal_context_lut, commands,
+		literal_enc, command_enc, distance_enc, mb.Literal_context_map[:mb.Literal_context_map_size],
+		mb.Distance_context_map[:mb.Distance_context_map_size], *storage_ix, storage)
 	cleanupBlockEncoder(distance_enc)
 	cleanupBlockEncoder(command_enc)
 	cleanupBlockEncoder(literal_enc)
 	if is_last {
 		JumpToByteBoundary(storage_ix, storage)
 	}
+}
+
+// emitCommands walks three independent block streams. Without a context
+// map the block type selects a histogram directly; otherwise it selects
+// a row in the context map.
+func emitCommands(input []byte, pos, mask uint, prev, prev2 byte, lut common.ContextLUT, commands []Command,
+	lit, cmds, dist *blockEncoder, literalMap, distanceMap []uint32, ix uint, storage []byte) uint {
+	literalStride, distanceStride := lit.histogram_length_, dist.histogram_length_
+	if len(literalMap) != 0 {
+		literalStride = 1 << common.LiteralContextBits
+	}
+	if len(distanceMap) != 0 {
+		distanceStride = 1 << common.DistanceContextBits
+	}
+	for i := range commands {
+		cmd := &commands[i]
+		if cmds.block_len_ == 0 {
+			cmds.nextBlock(cmds.histogram_length_, &ix, storage)
+		}
+		cmds.block_len_--
+		extra, value := commandExtra(cmd)
+		cmds.storePrefix(cmds.entropy_ix_+uint(cmd.Cmd_prefix_), extra, value, &ix, storage)
+		for n := cmd.Insert_len_; n > 0; n-- {
+			if lit.block_len_ == 0 {
+				lit.nextBlock(literalStride, &ix, storage)
+			}
+			lit.block_len_--
+			literal := input[pos&mask]
+			base := lit.entropy_ix_
+			if len(literalMap) != 0 {
+				ctx := uint(common.GetContext(prev, prev2, lut))
+				base = uint(literalMap[base+ctx]) * lit.histogram_length_
+				prev2, prev = prev, literal
+			}
+			sym := base + uint(literal)
+			WriteBits(uint(lit.depths_[sym]), uint64(lit.bits_[sym]), &ix, storage)
+			pos++
+		}
+		if length := CommandCopyLen(cmd); length != 0 {
+			pos += uint(length)
+			if len(literalMap) != 0 {
+				prev2, prev = input[(pos-2)&mask], input[(pos-1)&mask]
+			}
+			if cmd.Cmd_prefix_ >= 128 {
+				if dist.block_len_ == 0 {
+					dist.nextBlock(distanceStride, &ix, storage)
+				}
+				dist.block_len_--
+				base := dist.entropy_ix_
+				if len(distanceMap) != 0 {
+					base = uint(distanceMap[base+uint(CommandDistanceContext(cmd))]) * dist.histogram_length_
+				}
+				dist.storePrefix(base+uint(cmd.Dist_prefix_&0x3ff), uint(cmd.Dist_prefix_>>10), uint64(cmd.Dist_extra_), &ix, storage)
+			}
+		}
+	}
+
+	return ix
 }
 
 func buildHistograms(
@@ -1632,7 +1612,8 @@ func storeDataWithHuffmanCodes(
 		var cmd_code uint = uint(cmd.Cmd_prefix_)
 		var j uint
 		WriteBits(uint(cmd_depth[cmd_code]), uint64(cmd_bits[cmd_code]), storage_ix, storage)
-		storeCommandExtra(&cmd, storage_ix, storage)
+		n, bits := commandExtra(&cmd)
+		WriteBits(n, bits, storage_ix, storage)
 		for j = uint(cmd.Insert_len_); j != 0; j-- {
 			var literal byte = input[pos&mask]
 			WriteBits(uint(lit_depth[literal]), uint64(lit_bits[literal]), storage_ix, storage)

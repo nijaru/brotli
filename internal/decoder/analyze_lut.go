@@ -1,6 +1,10 @@
 package decoder
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/nijaru/brotli/internal/common"
+)
 
 func AnalyzeLut() {
 	printSymbolRange("depth[0..7] -> cmd_depth[0..7]", []int{0, 1, 2, 3, 4, 5, 6, 7})
@@ -38,7 +42,7 @@ func printSymbolRange(name string, symbols []int) {
 		"----------------------------------------------------------------------------------",
 	)
 	for _, i := range symbols {
-		entry := kCmdLut[i]
+		entry := common.CommandPrefixes[i]
 		fmt.Printf(
 			"%6d | %15d | %13d | %12d | %11d | %9d\n",
 			i,
