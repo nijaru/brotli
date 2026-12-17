@@ -188,7 +188,7 @@ func HasherSetup(
 	adaptive := false
 	switch params.Hasher.Type_ {
 	case PhraseIndex:
-		adaptive = params.Hasher.Block_bits == 4
+		adaptive = params.Hasher.Block_bits >= 3 && params.Hasher.Block_bits <= 4
 	case DualIndex:
 		adaptive = params.Hasher.Block_bits >= 3 && params.Hasher.Block_bits <= 5
 	}
@@ -249,6 +249,8 @@ func newIndex[P position](p common.HasherParams) Handle {
 	switch p.Type_ {
 	case PhraseIndex:
 		switch p.Block_bits {
+		case 2:
+			return &phraseIndex[P, [4]P]{}
 		case 3:
 			return &phraseIndex[P, [8]P]{}
 		case 4:

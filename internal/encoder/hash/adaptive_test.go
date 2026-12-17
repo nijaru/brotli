@@ -133,3 +133,26 @@ func TestAdaptiveDualLayoutReuse(t *testing.T) {
 		t.Fatal("multi-block dual stream changed layout")
 	}
 }
+
+func TestAdaptiveQ5Layout(t *testing.T) {
+	const size = 96 << 10
+	fast := adaptiveSample(true, size)
+	normal := adaptiveSample(false, size)
+	p := common.EncoderParams{Hasher: common.HasherParams{Type_: PhraseIndex, Block_bits: 3, Num_last_distances_to_check: 4}}
+	var h Handle
+	HasherSetup(&h, &p, fast, 0, size, true)
+	if h.Common().layout != layoutFast {
+		t.Fatal("high-entropy Q5 input did not select fast layout")
+	}
+	if _, ok := h.(*phraseIndex[uint32, [4]uint32]); !ok {
+		t.Fatalf("unexpected Q5 fast layout %T", h)
+	}
+	HasherReset(h)
+	HasherSetup(&h, &p, normal, 0, size, true)
+	if h.Common().layout != layoutDefault {
+		t.Fatal("normal Q5 input did not restore default layout")
+	}
+	if _, ok := h.(*phraseIndex[uint32, [8]uint32]); !ok {
+		t.Fatalf("unexpected Q5 default layout %T", h)
+	}
+}
