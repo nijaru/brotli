@@ -247,31 +247,22 @@ func HasherSetup(
 	input_size uint,
 	is_last bool,
 ) {
-	var self Handle = nil
-	var common_ptr *hasherCommon = nil
-	var one_shot bool = (position == 0 && is_last)
-	if *handle == nil {
-		// chooseHasher(params, &params.Hasher) // This should be moved or handled
-		self = NewHasher(params.Hasher.Type_)
-
-		*handle = self
-		common_ptr = self.Common()
-		common_ptr.params = params.Hasher
-		self.Initialize(params)
+	if *handle == nil || (*handle).Common().params != params.Hasher {
+		h := NewHasher(params.Hasher.Type_)
+		h.Common().params = params.Hasher
+		h.Initialize(params)
+		*handle = h
 	}
-
-	self = *handle
-	common_ptr = self.Common()
-	if !common_ptr.Is_prepared_ {
-		self.Prepare(one_shot, input_size, data)
-
-		if position == 0 {
-			common_ptr.dict_num_lookups = 0
-			common_ptr.dict_num_matches = 0
-		}
-
-		common_ptr.Is_prepared_ = true
+	h := *handle
+	c := h.Common()
+	if c.Is_prepared_ {
+		return
 	}
+	h.Prepare(position == 0 && is_last, input_size, data)
+	if position == 0 {
+		c.dict_num_lookups, c.dict_num_matches = 0, 0
+	}
+	c.Is_prepared_ = true
 }
 
 func InitOrStitchToPreviousBlock(

@@ -10,71 +10,33 @@ import (
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 */
 
+// A composite pairs a short-match hasher with a rolling long-distance search.
+type hashComposite struct {
+	hasherCommon
+	ha, hb Handle
+}
+
 func (h *hashComposite) HashTypeLength() uint {
-	var a uint = h.ha.HashTypeLength()
-	var b uint = h.hb.HashTypeLength()
-	if a > b {
-		return a
-	} else {
-		return b
-	}
+	return max(h.ha.HashTypeLength(), h.hb.HashTypeLength())
 }
 
 func (h *hashComposite) StoreLookahead() uint {
-	var a uint = h.ha.StoreLookahead()
-	var b uint = h.hb.StoreLookahead()
-	if a > b {
-		return a
-	} else {
-		return b
-	}
-}
-
-/*
-Composite hasher: This hasher allows to combine two other hashers, HASHER_A
-
-	and HASHER_B.
-*/
-type hashComposite struct {
-	hasherCommon
-	ha     Handle
-	hb     Handle
-	params *common.EncoderParams
+	return max(h.ha.StoreLookahead(), h.hb.StoreLookahead())
 }
 
 func (h *hashComposite) Initialize(params *common.EncoderParams) {
-	h.params = params
+	for _, child := range []Handle{h.ha, h.hb} {
+		child.Common().params = params.Hasher
+		child.Initialize(params)
+	}
 }
 
-/*
-TODO: Initialize of the hashers is defered to Prepare (and params
-
-	remembered here) because we don't get the one_shot and input_size params
-	here that are needed to know the memory size of them. Instead provide
-	those params to all hashers InitializehashComposite
-*/
-func (h *hashComposite) Prepare(one_shot bool, input_size uint, data []byte) {
-	if h.ha == nil {
-		var common_ptr_a *hasherCommon
-		var common_ptr_b *hasherCommon
-
-		common_ptr_a = h.ha.Common()
-		common_ptr_a.params = h.params.Hasher
-		common_ptr_a.Is_prepared_ = false
-		common_ptr_a.dict_num_lookups = 0
-		common_ptr_a.dict_num_matches = 0
-		h.ha.Initialize(h.params)
-
-		common_ptr_b = h.hb.Common()
-		common_ptr_b.params = h.params.Hasher
-		common_ptr_b.Is_prepared_ = false
-		common_ptr_b.dict_num_lookups = 0
-		common_ptr_b.dict_num_matches = 0
-		h.hb.Initialize(h.params)
+func (h *hashComposite) Prepare(oneShot bool, size uint, data []byte) {
+	for _, child := range []Handle{h.ha, h.hb} {
+		c := child.Common()
+		c.dict_num_lookups, c.dict_num_matches = 0, 0
+		child.Prepare(oneShot, size, data)
 	}
-
-	h.ha.Prepare(one_shot, input_size, data)
-	h.hb.Prepare(one_shot, input_size, data)
 }
 
 func (h *hashComposite) Store(data []byte, mask uint, ix uint) {

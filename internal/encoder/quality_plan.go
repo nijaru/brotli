@@ -1,5 +1,7 @@
 package encoder
 
+import "github.com/nijaru/brotli/internal/common"
+
 // Quality thresholds.
 const (
 	Q0                                    = 0
@@ -41,187 +43,93 @@ const (
 	TierZopfli              // quality 10-11: zopfli optimization
 )
 
-// Plan carries all quality-derived parameters, computed once at writer creation.
+// Plan holds stream settings that don't depend on the amount of input.
 type Plan struct {
-	Quality           int
-	Tier              Tier
-	StaticEntropy     bool // quality <= 2: use precomputed Huffman codes
-	BlockSplit        bool // quality >= 4: use block splitting
-	ContextModeling   bool // quality >= 5: use context-aware literal encoding
-	HQContext         bool // quality >= 7: high-quality context modeling
-	HQBlockSplit      bool // quality >= 10: high-quality block splitting
-	DistanceParams    bool // quality >= 4: nonzero distance parameters
-	OptimizeHisto     bool // quality >= 4: optimize histogram clusters
-	ExtensiveRef      bool // quality >= 5: extensive distance reference search
-	Lgblock           int  // input block log size (computed from quality + lgwin)
-	Lgwin             int  // window bits
-	MaxZopfliLen      int  // 150 for Q10, 325 for Q11
-	ZopfliCandidates  int  // 1 for Q10, 5 for Q11
-	SparseSearchSpree int  // 64 for Q<9, 512 for Q>=9
-	LargeWindow       bool // enable large window (lgwin > 24)
+	Quality, Lgwin, Lgblock int
+	Tier                    Tier
+	LargeWindow             bool
 }
 
-// NewPlan computes all quality-derived parameters.
-func NewPlan(quality, lgwin, lgblock int, sizeHint uint64, largeWindow bool) Plan {
-	quality = clamp(quality, 0, 11)
+func NewPlan(quality, lgwin int, large bool) Plan {
+	quality = max(MinQuality, min(MaxQuality, quality))
+	large = large && quality > MaxQualityForStaticEntropyCodes
+	limit := MaxWindowBits
+	if large {
+		limit = LargeMaxWindowBits
+	}
+	lgwin = max(MinWindowBits, min(limit, lgwin))
 
-	// Tier selection
-	var tier Tier
+	p := Plan{Quality: quality, Lgwin: lgwin, LargeWindow: large, Tier: TierGeneric}
+	switch quality {
+	case Q0:
+		p.Tier = TierQ0
+	case Q1:
+		p.Tier = TierQ1
+	case QZopfli, QHQZopfli:
+		p.Tier = TierZopfli
+	}
 	switch {
-	case quality == 0:
-		tier = TierQ0
-	case quality == 1:
-		tier = TierQ1
-	case quality >= 10:
-		tier = TierZopfli
+	case quality <= Q1:
+		p.Lgblock = lgwin
+	case quality < MinQualityForBlockSplit:
+		p.Lgblock = 14
+	case quality >= 9:
+		p.Lgblock = max(MinInputBlockBits, min(18, lgwin))
 	default:
-		tier = TierGeneric
+		p.Lgblock = MinInputBlockBits
 	}
-
-	// Large window only for quality > 2
-	if quality <= 2 {
-		largeWindow = false
-	}
-
-	// Lgwin bounds
-	minLgwin, maxLgwin := 10, 24
-	if largeWindow {
-		maxLgwin = 30
-	}
-	lgwin = max(minLgwin, min(maxLgwin, lgwin))
-
-	// Lgblock computation
-	switch {
-	case tier <= TierQ1:
-		lgblock = lgwin // fast paths use full window
-	case quality < 4:
-		lgblock = 14
-	default:
-		if lgblock == 0 {
-			lgblock = 16
-			if quality >= 9 && lgwin > 16 {
-				lgblock = min(18, lgwin)
-			}
-		} else {
-			lgblock = max(16, min(24, lgblock))
-		}
-	}
-
-	return Plan{
-		Quality:           quality,
-		Tier:              tier,
-		StaticEntropy:     quality <= 2,
-		BlockSplit:        quality >= 4,
-		ContextModeling:   quality >= 5,
-		HQContext:         quality >= 7,
-		HQBlockSplit:      quality >= 10,
-		DistanceParams:    quality >= 4,
-		OptimizeHisto:     quality >= 4,
-		ExtensiveRef:      quality >= 5,
-		Lgblock:           lgblock,
-		Lgwin:             lgwin,
-		MaxZopfliLen:      zopfliLen(quality),
-		ZopfliCandidates:  zopfliCandidates(quality),
-		SparseSearchSpree: sparseSearchSpree(quality),
-		LargeWindow:       largeWindow,
-	}
+	return p
 }
 
-// HasherType returns the hasher type for this plan.
-func (p Plan) HasherType(lgwin int, sizeHint uint64) int {
+// Select once the first input block supplies a size estimate. The same
+// writer can need different matchers on successive streams.
+func (p Plan) hasher(size uint) common.HasherParams {
+	q, win := p.Quality, p.Lgwin
+	wide := win > MaxWindowBits
+	long := size >= 1<<20
+	var h common.HasherParams
 	switch {
 	case p.Tier == TierZopfli:
-		return 10
-	case p.Tier == TierGeneric && lgwin <= 16:
-		switch {
-		case p.ContextModeling && !p.HQContext: // Q5-6
-			return 40
-		case p.HQContext && p.Tier != TierZopfli: // Q7-8
-			return 41
-		default: // Q9
-			return 42
+		h.Type_ = 10
+	case q == 4 && long:
+		h.Type_ = 54
+		if wide {
+			h.Type_ = 55
 		}
-	case p.Tier == TierGeneric && sizeHint >= 1<<20 && lgwin >= 19:
-		return 6
-	case p.Tier == TierGeneric && !p.LargeWindow:
-		return 5
-	case p.Tier <= TierQ1:
-		// Fast paths use quality as hasher type
-		return 0
+	case q < 5:
+		h.Type_ = q
+		if wide && q == 3 {
+			h.Type_ = 35
+		}
+	case win <= 16:
+		switch {
+		case q < 7:
+			h.Type_ = 40
+		case q < 9:
+			h.Type_ = 41
+		default:
+			h.Type_ = 42
+		}
 	default:
-		return 5
+		h.Type_ = 5
+		h.Block_bits = q - 1
+		h.Bucket_bits = 15
+		if long && win >= 19 {
+			h.Type_, h.Hash_len = 6, 5
+			if wide {
+				h.Type_ = 65
+			}
+		} else if q < 7 {
+			h.Bucket_bits = 14
+		}
+		switch {
+		case q < 7:
+			h.Num_last_distances_to_check = 4
+		case q < 9:
+			h.Num_last_distances_to_check = 10
+		default:
+			h.Num_last_distances_to_check = 16
+		}
 	}
-}
-
-// HasherParams returns composite hasher parameters.
-func (p Plan) HasherParams() (blockBits, bucketBits, numDistCheck int) {
-	if p.Tier <= TierQ1 {
-		return 0, 0, 0
-	}
-	blockBits = 0
-	switch {
-	case p.HQContext && !p.HQBlockSplit: // Q7-8
-		blockBits = 7
-		bucketBits = 15
-		numDistCheck = 10
-	case p.HQBlockSplit: // Q9+
-		blockBits = 8
-		bucketBits = 15
-		numDistCheck = 16
-	default: // Q5-6
-		blockBits = 5
-		bucketBits = 14
-		numDistCheck = 4
-	}
-	return blockBits, bucketBits, numDistCheck
-}
-
-// HasherTypeForLargeWindow adjusts hasher type for large window mode.
-func (p Plan) HasherTypeForLargeWindow(lgwin int, sizeHint uint64) int {
-	base := p.HasherType(lgwin, sizeHint)
-	switch base {
-	case 3:
-		return 35
-	case 54:
-		return 55
-	case 6:
-		return 65
-	default:
-		return base
-	}
-}
-
-func zopfliLen(quality int) int {
-	switch {
-	case quality <= 10:
-		return 150
-	default:
-		return 325
-	}
-}
-
-func zopfliCandidates(quality int) int {
-	switch {
-	case quality <= 10:
-		return 1
-	default:
-		return 5
-	}
-}
-
-func sparseSearchSpree(quality int) int {
-	if quality < 9 {
-		return 64
-	}
-	return 512
-}
-
-func clamp(v, lo, hi int) int {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
+	return h
 }

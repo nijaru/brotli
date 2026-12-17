@@ -58,8 +58,16 @@ type State struct {
 }
 
 // InitState initializes or resets the encoder state.
-func InitState(s *State) {
-	initParams(&s.Params)
+func InitState(s *State, plan Plan) {
+	// The binary tree indexes its forest by window size.
+	if s.Plan.Lgwin != plan.Lgwin {
+		s.Hasher_ = nil
+	}
+	s.Plan = plan
+	s.Params = common.EncoderParams{
+		Quality: plan.Quality, Lgwin: uint(plan.Lgwin),
+		Lgblock: plan.Lgblock, Large_window: plan.LargeWindow,
+	}
 	s.InputPos = 0
 	s.Commands = s.Commands[:0]
 	s.NumLiterals = 0
@@ -86,13 +94,4 @@ func InitState(s *State) {
 	copy(s.SavedDistCache[:], s.DistCache[:])
 
 	s.RemainingMetadataBytes = 0x7FFFFFFF // math.MaxUint32
-}
-
-func initParams(params *common.EncoderParams) {
-	params.Quality = 11
-	params.Lgwin = 22
-	params.Size_hint = 0
-	params.Lgblock = 0
-	params.Large_window = false
-	params.Mode = 0
 }

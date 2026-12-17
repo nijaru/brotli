@@ -1215,6 +1215,9 @@ func getBlockEncoder(
 }
 
 func cleanupBlockEncoder(self *blockEncoder) {
+	// Split slices belong to the metablock, not this pooled encoder.
+	self.block_types_ = nil
+	self.block_lengths_ = nil
 	blockEncoderPool.Put(self)
 }
 

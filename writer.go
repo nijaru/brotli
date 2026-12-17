@@ -97,7 +97,7 @@ func writerPlan(config WriterConfig) encoder.Plan {
 	if lgwin <= 0 {
 		lgwin = 22
 	}
-	return encoder.NewPlan(config.Quality, lgwin, 0, 0, config.LargeWindow)
+	return encoder.NewPlan(config.Quality, lgwin, config.LargeWindow)
 }
 
 // A pool may switch tiers; even the inactive state must release its destination.
@@ -119,11 +119,7 @@ func (w *Writer) Reset(dst io.Writer) {
 	if w.plan.Tier == encoder.TierQ0 {
 		w.q0State.Reset(lgwin)
 	} else {
-		encoder.InitState(&w.genericState)
-		w.genericState.Params.Quality = w.plan.Quality
-		w.genericState.Params.Lgwin = lgwin
-		w.genericState.Params.Large_window = w.plan.LargeWindow
-		w.genericState.Plan = w.plan
+		encoder.InitState(&w.genericState, w.plan)
 		w.genericState.Dst = dst
 	}
 }

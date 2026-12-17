@@ -313,9 +313,7 @@ func ensureInitialized(s *State) bool {
 	s.LastBytes = 0
 	s.RemainingMetadataBytes = math.MaxUint32
 
-	sanitizeParams(&s.Params)
 	initEncoderDictionary(&s.Params.Dictionary)
-	s.Params.Lgblock = computeLgBlock(&s.Params)
 	chooseDistanceParams(&s.Params)
 
 	common.RingBufferSetup(&s.Params, &s.Ringbuffer_)
@@ -838,7 +836,9 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 		}
 	}
 
-	chooseHasher(&s.Params, &s.Params.Hasher)
+	if s.Params.Hasher.Type_ == 0 {
+		s.Params.Hasher = s.Plan.hasher(s.Params.Size_hint)
+	}
 	InitOrStitchToPreviousBlock(
 		&s.Hasher_,
 		data,
@@ -889,7 +889,7 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 		maxCommands := int(maxLength / 8)
 		processedBytes := uint(s.InputPos - s.LastFlushPos)
 		nextInputFitsMetablock := (processedBytes+inputBlockSize(s) <= maxLength)
-		shouldFlush := (!s.Plan.BlockSplit && s.NumLiterals+uint(len(s.Commands)) >= MaxNumDelayedSymbols)
+		shouldFlush := (s.Plan.Quality < MinQualityForBlockSplit && s.NumLiterals+uint(len(s.Commands)) >= MaxNumDelayedSymbols)
 
 		if !isLast && !forceFlush && !shouldFlush && nextInputFitsMetablock &&
 			s.NumLiterals < maxLiterals &&

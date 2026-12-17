@@ -84,17 +84,22 @@ func (h *hashRolling) Initialize(params *common.EncoderParams) {
 	for i := 0; i < 32; i += h.jump {
 		h.factor_remove *= h.factor
 	}
-
-	h.table = make([]uint32, 16777216)
-	for i := 0; i < 16777216; i++ {
-		h.table[i] = kInvalidPosHashRolling
-	}
 }
 
-func (h *hashRolling) Prepare(one_shot bool, input_size uint, data []byte) {
-	/* Too small size, cannot use this hasher. */
+// Store complemented positions so an untouched slot denotes the invalid
+// position. Allocate lazily and clear only between streams, not blocks.
+func (h *hashRolling) Prepare(_ bool, input_size uint, data []byte) {
+	h.next_ix = 0
+	clear(h.table)
+	h.seed(input_size, data)
+}
+
+func (h *hashRolling) seed(input_size uint, data []byte) {
 	if input_size < 32 {
 		return
+	}
+	if h.table == nil {
+		h.table = make([]uint32, 1<<24)
 	}
 	h.state = 0
 	for i := 0; i < 32; i += h.jump {
@@ -136,7 +141,7 @@ func (h *hashRolling) StitchToPreviousBlock(
 		available = ring_buffer_mask - position_masked
 	}
 
-	h.Prepare(false, available, ringbuffer[position&ring_buffer_mask:])
+	h.seed(available, ringbuffer[position&ring_buffer_mask:])
 	h.next_ix = position
 }
 
@@ -176,8 +181,8 @@ func (h *hashRolling) FindLongestMatch(
 		h.state = h.HashRollingFunction(h.state, add, rem, h.factor, h.factor_remove)
 
 		if code < 16777216 {
-			found_ix = uint(h.table[code])
-			h.table[code] = uint32(pos)
+			found_ix = uint(^h.table[code])
+			h.table[code] = ^uint32(pos)
 			if pos == cur_ix && uint32(found_ix) != kInvalidPosHashRolling {
 				/* The cast to 32-bit makes backward distances up to 4GB work even
 				   if cur_ix is above 4GB, despite using 32-bit values in the table. */
