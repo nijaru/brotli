@@ -11,6 +11,32 @@ import (
 	"time"
 )
 
+type fragmentedInput struct {
+	io.Reader
+	chunk int
+}
+
+func (r fragmentedInput) Read(p []byte) (int, error) {
+	return r.Reader.Read(p[:min(len(p), r.chunk)])
+}
+
+func TestLiteralResume(t *testing.T) {
+	// Cross the fast path's 28-byte lookahead boundary repeatedly, both
+	// with a single literal table and with context-dependent tables.
+	inputs := frontierInputs(t)
+	src := bytes.Join([][]byte{inputs["text"][:32768], inputs["logs"][:32768], inputs["text"][32768:65536]}, nil)
+	for _, q := range []int{1, 6, 11} {
+		wire := Encode(nil, src, q)
+		for _, chunk := range []int{1, 27, 28, 29, 67} {
+			r := NewReader(fragmentedInput{bytes.NewReader(wire), chunk})
+			got, err := io.ReadAll(r)
+			if err != nil || !bytes.Equal(got, src) {
+				t.Fatalf("Q%d, chunks of %d: decoded %d bytes, err %v", q, chunk, len(got), err)
+			}
+		}
+	}
+}
+
 func TestIncompleteStreams(t *testing.T) {
 	payload := bytes.Repeat([]byte("hello "), 100)
 	complete := Encode(nil, payload, DefaultCompression)

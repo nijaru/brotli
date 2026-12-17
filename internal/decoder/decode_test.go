@@ -52,16 +52,11 @@ func TestBlockSwitchErrorPropagates(t *testing.T) {
 	var s Reader
 	s.numBlockTypes = [3]uint32{1, 1, 1}
 
-	for name, decode := range map[string]func(*Reader) int{
-		"literal":   decodeLiteralBlockSwitch,
-		"command":   decodeCommandBlockSwitch,
-		"distance":  decodeDistanceBlockSwitch,
-		"safe-lit":  safeDecodeLiteralBlockSwitch,
-		"safe-cmd":  safeDecodeCommandBlockSwitch,
-		"safe-dist": safeDecodeDistanceBlockSwitch,
-	} {
-		if got := decode(&s); got != decoderErrorFormatBlockSwitch {
-			t.Fatalf("%s returned %d, want %d", name, got, decoderErrorFormatBlockSwitch)
+	for safe := range 2 {
+		for alphabet := range 3 {
+			if got := s.switchBlock(safe, alphabet); got != decoderErrorFormatBlockSwitch {
+				t.Fatalf("safe=%d alphabet=%d: got %d, want %d", safe, alphabet, got, decoderErrorFormatBlockSwitch)
+			}
 		}
 	}
 }

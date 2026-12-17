@@ -439,52 +439,6 @@ func safeReadSymbol(table []common.HuffmanCode, br *common.BitReader, result *ui
 	return safeDecodeSymbol(table, br, result)
 }
 
-/* Makes a look-up in first level Huffman table. Peeks 8 bits. */
-func preloadSymbol(
-	safe int,
-	table []common.HuffmanCode,
-	br *common.BitReader,
-	bits *uint32,
-	value *uint32,
-) {
-	if safe != 0 {
-		return
-	}
-
-	table = table[br.GetBits(huffmanTableBits):]
-	*bits = uint32(table[0].Bits)
-	*value = uint32(table[0].Value)
-}
-
-/*
-Decodes the next Huffman code using data prepared by PreloadSymbol.
-
-	Reads 0 - 15 bits. Also peeks 8 following bits.
-*/
-func readPreloadedSymbol(
-	table []common.HuffmanCode,
-	br *common.BitReader,
-	bits *uint32,
-	value *uint32,
-) uint32 {
-	var result uint32 = *value
-	var ext []common.HuffmanCode
-	if *bits > huffmanTableBits {
-		var val uint32 = br.Get16BitsUnmasked()
-		ext = table[val&huffmanTableMask:][*value:]
-		var mask uint32 = common.BitMask((*bits - huffmanTableBits))
-		br.DropBits(huffmanTableBits)
-		ext = ext[(val>>huffmanTableBits)&mask:]
-		br.DropBits(uint32(ext[0].Bits))
-		result = uint32(ext[0].Value)
-	} else {
-		br.DropBits(*bits)
-	}
-
-	preloadSymbol(0, table, br, bits, value)
-	return result
-}
-
 func log2Floor(x uint32) uint32 {
 	var result uint32 = 0
 	for x != 0 {
@@ -1313,74 +1267,21 @@ func prepareLiteralDecoding(s *Reader) {
 	s.contextLookup = common.GetContextLUT(int(context_mode))
 }
 
-/*
-Decodes the block type and updates the state for literal context.
-
-	Reads 3..54 bits.
-*/
-func decodeLiteralBlockSwitchInternal(safe int, s *Reader) int {
-	result := decodeBlockTypeAndLength(safe, s, 0)
-	if result != decoderSuccess {
+// A block switch replaces the active table for just one alphabet.
+func (s *Reader) switchBlock(safe, alphabet int) int {
+	if result := decodeBlockTypeAndLength(safe, s, alphabet); result != decoderSuccess {
 		return result
 	}
-
-	prepareLiteralDecoding(s)
-	return decoderSuccess
-}
-
-func decodeLiteralBlockSwitch(s *Reader) int {
-	return decodeLiteralBlockSwitchInternal(0, s)
-}
-
-func safeDecodeLiteralBlockSwitch(s *Reader) int {
-	return decodeLiteralBlockSwitchInternal(1, s)
-}
-
-/*
-Block switch for insert/copy length.
-
-	Reads 3..54 bits.
-*/
-func decodeCommandBlockSwitchInternal(safe int, s *Reader) int {
-	result := decodeBlockTypeAndLength(safe, s, 1)
-	if result != decoderSuccess {
-		return result
+	switch alphabet {
+	case 0:
+		prepareLiteralDecoding(s)
+	case 1:
+		s.htreeCommand = s.insertCopyHGroup.HTrees[s.blockTypeRb[3]]
+	case 2:
+		s.dist_contextMapSlice = s.distContextMap[s.blockTypeRb[5]<<common.DistanceContextBits:]
+		s.distHtreeIndex = s.dist_contextMapSlice[s.distanceContext]
 	}
-
-	s.htreeCommand = []common.HuffmanCode(s.insertCopyHGroup.HTrees[s.blockTypeRb[3]])
 	return decoderSuccess
-}
-
-func decodeCommandBlockSwitch(s *Reader) int {
-	return decodeCommandBlockSwitchInternal(0, s)
-}
-
-func safeDecodeCommandBlockSwitch(s *Reader) int {
-	return decodeCommandBlockSwitchInternal(1, s)
-}
-
-/*
-Block switch for distance codes.
-
-	Reads 3..54 bits.
-*/
-func decodeDistanceBlockSwitchInternal(safe int, s *Reader) int {
-	result := decodeBlockTypeAndLength(safe, s, 2)
-	if result != decoderSuccess {
-		return result
-	}
-
-	s.dist_contextMapSlice = s.distContextMap[s.blockTypeRb[5]<<common.DistanceContextBits:]
-	s.distHtreeIndex = s.dist_contextMapSlice[s.distanceContext]
-	return decoderSuccess
-}
-
-func decodeDistanceBlockSwitch(s *Reader) int {
-	return decodeDistanceBlockSwitchInternal(0, s)
-}
-
-func safeDecodeDistanceBlockSwitch(s *Reader) int {
-	return decodeDistanceBlockSwitchInternal(1, s)
 }
 
 func unwrittenBytes(s *Reader, wrap bool) uint {
@@ -1784,7 +1685,6 @@ func processCommandsInternal(safe int, s *Reader) int {
 	var i int = s.loopCounter
 	var result int = decoderSuccess
 	var br *common.BitReader = &s.br
-	var hc []common.HuffmanCode
 
 	ringbuffer := s.ringbuffer
 	rSize := s.ringbufferSize
@@ -1835,14 +1735,8 @@ CommandBegin:
 	}
 
 	if s.blockLength[1] == 0 {
-		var status int
-		if safe != 0 {
-			status = safeDecodeCommandBlockSwitch(s)
-		} else {
-			status = decodeCommandBlockSwitch(s)
-		}
-		if status != decoderSuccess {
-			result = status
+		result = s.switchBlock(safe, 1)
+		if result != decoderSuccess {
 			goto saveStateAndReturn
 		}
 
@@ -1866,122 +1760,55 @@ CommandBegin:
 	s.metaBlockRemainingLen -= i
 
 CommandInner:
-	if safe != 0 {
-		s.state = stateCommandInner
-	}
-
-	/* Read the literals in the command. */
-	if s.trivialLiteralContext != 0 {
-		var bits uint32
-		var value uint32
-		preloadSymbol(safe, s.literalHtree, br, &bits, &value)
-		for {
-			if !checkInputAmountMaybeSafe(safe, br, 28) { /* 162 bits + 7 bytes */
-				s.state = stateCommandInner
-				result = decoderNeedsMoreInput
-				goto saveStateAndReturn
-			}
-
-			if s.blockLength[0] == 0 {
-				var status int
-				if safe != 0 {
-					status = safeDecodeLiteralBlockSwitch(s)
-				} else {
-					status = decodeLiteralBlockSwitch(s)
-				}
-				if status != decoderSuccess {
-					result = status
-					goto saveStateAndReturn
-				}
-
-				preloadSymbol(safe, s.literalHtree, br, &bits, &value)
-				if s.trivialLiteralContext == 0 {
-					goto CommandInner
-				}
-			}
-
-			if safe == 0 {
-				ringbuffer[pos] = byte(readPreloadedSymbol(s.literalHtree, br, &bits, &value))
-			} else {
-				var literal uint32
-				if !safeReadSymbol(s.literalHtree, br, &literal) {
-					result = decoderNeedsMoreInput
-					goto saveStateAndReturn
-				}
-
-				ringbuffer[pos] = byte(literal)
-			}
-
-			s.blockLength[0]--
-			pos++
-			if pos == rSize {
-				s.state = stateCommandInnerWrite
-				i--
-				goto saveStateAndReturn
-			}
-			i--
-			if i == 0 {
-				break
-			}
+	{
+		// Rebuild context on resume or a block switch: the new table may
+		// need the last two bytes even if the previous one didn't.
+		var p1, p2 byte
+		if s.trivialLiteralContext == 0 {
+			p1, p2 = ringbuffer[(pos-1)&mask], ringbuffer[(pos-2)&mask]
 		}
-	} else {
-		var p1 byte = ringbuffer[(pos-1)&mask]
-		var p2 byte = ringbuffer[(pos-2)&mask]
-		for {
-			var ctx byte
-			if !checkInputAmountMaybeSafe(safe, br, 28) { /* 162 bits + 7 bytes */
+		for i > 0 {
+			if !checkInputAmountMaybeSafe(safe, br, 28) {
 				s.state = stateCommandInner
 				result = decoderNeedsMoreInput
 				goto saveStateAndReturn
 			}
-
 			if s.blockLength[0] == 0 {
-				var status int
-				if safe != 0 {
-					status = safeDecodeLiteralBlockSwitch(s)
-				} else {
-					status = decodeLiteralBlockSwitch(s)
-				}
-				if status != decoderSuccess {
-					result = status
+				s.state = stateCommandInner
+				result = s.switchBlock(safe, 0)
+				if result != decoderSuccess {
 					goto saveStateAndReturn
 				}
-
-				if s.trivialLiteralContext != 0 {
-					goto CommandInner
-				}
+				goto CommandInner
 			}
-
-			ctx = common.GetContext(p1, p2, s.contextLookup)
-			hc = []common.HuffmanCode(s.literalHGroup.HTrees[s.contextMapSlice[ctx]])
-			p2 = p1
+			table := s.literalHtree
+			if s.trivialLiteralContext == 0 {
+				ctx := common.GetContext(p1, p2, s.contextLookup)
+				table = s.literalHGroup.HTrees[s.contextMapSlice[ctx]]
+			}
 			if safe == 0 {
-				p1 = byte(readSymbol(hc, br))
+				value, n := lookupSymbol(br.Get16BitsUnmasked(), table)
+				br.DropBits(n)
+				p2, p1 = p1, byte(value)
 			} else {
 				var literal uint32
-				if !safeReadSymbol(hc, br, &literal) {
+				if !safeReadSymbol(table, br, &literal) {
+					s.state = stateCommandInner
 					result = decoderNeedsMoreInput
 					goto saveStateAndReturn
 				}
-
-				p1 = byte(literal)
+				p2, p1 = p1, byte(literal)
 			}
-
 			ringbuffer[pos] = p1
 			s.blockLength[0]--
+			i--
 			pos++
 			if pos == rSize {
 				s.state = stateCommandInnerWrite
-				i--
 				goto saveStateAndReturn
-			}
-			i--
-			if i == 0 {
-				break
 			}
 		}
 	}
-
 	if s.metaBlockRemainingLen <= 0 {
 		s.state = stateMetablockDone
 		goto saveStateAndReturn
@@ -2005,14 +1832,8 @@ CommandPostDecodeLiterals:
 	} else {
 		/* Read distance code in the command, unless it was implicitly zero. */
 		if s.blockLength[2] == 0 {
-			var status int
-			if safe != 0 {
-				status = safeDecodeDistanceBlockSwitch(s)
-			} else {
-				status = decodeDistanceBlockSwitch(s)
-			}
-			if status != decoderSuccess {
-				result = status
+			result = s.switchBlock(safe, 2)
+			if result != decoderSuccess {
 				goto saveStateAndReturn
 			}
 		}
