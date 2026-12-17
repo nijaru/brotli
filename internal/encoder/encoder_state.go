@@ -12,12 +12,13 @@ import (
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 */
 
-// State holds the encoder state for the generic (Q1-Q9) encoding path.
+// State holds the reusable Q1–11 encoder workspace and stream state.
 type State struct {
-	// Output destination and error tracking
-	Dst  io.Writer
-	Err  error
-	Plan Plan
+	// Streaming writes to Dst; EncodeBlock appends to blockDst instead.
+	Dst      io.Writer
+	blockDst []byte
+	Err      error
+	Plan     Plan
 
 	Params           common.EncoderParams
 	Hasher_          Handle

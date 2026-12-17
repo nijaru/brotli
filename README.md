@@ -55,16 +55,15 @@ Writers and readers can be reset and reused with `Reset`.
 
 ### Block API
 
-Pass a destination slice to reuse its capacity across calls.
+Use the block API when the entire input is available. Both functions write
+from index zero and return the resulting slice. Pass that slice back on the
+next call to reuse its capacity.
 
 ```go
 src := []byte("Hello, Brotli block compression.")
 
-var encBuf []byte
-compressed := brotli.Encode(encBuf, src, brotli.DefaultCompression)
-
-var decBuf []byte
-decompressed, err := brotli.Decode(decBuf, compressed)
+compressed := brotli.Encode(nil, src, brotli.DefaultCompression)
+decompressed, err := brotli.Decode(nil, compressed)
 if err != nil {
     log.Fatal(err)
 }
@@ -134,7 +133,7 @@ go test -race ./...
 ```
 
 The differential C tests run when the `brotli` CLI is installed. Fuzz targets
-include `FuzzDecode`, `FuzzDecodeLimit`, and `FuzzRoundTrip`.
+cover decoding, output limits, and both block and streaming round trips.
 
 ## Performance
 
@@ -144,6 +143,12 @@ qualities 0, 6, and 9:
 
 ```sh
 go test -run '^$' -bench '^BenchmarkCompareUpstreamBrotli$' -benchmem -count=6 .
+```
+
+Measure block decoding with a fresh or exact-size destination:
+
+```sh
+go test -run '^$' -bench '^BenchmarkDecodeDestination$' -benchmem .
 ```
 
 ## License

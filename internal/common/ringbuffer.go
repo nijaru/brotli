@@ -30,34 +30,26 @@ func RingBufferSetup(params *EncoderParams, rb *RingBuffer) {
 	rb.Total_size_ = rb.Size_ + rb.Tail_size_
 }
 
-const kSlackForEightByteHashingEverywhere uint = 7
+// Eight-byte hash loads can start at the final input byte.
+const HashLookahead = 7
 
-/*
-Allocates or re-allocates data_ to the given length + plus some slack
-
-	region before and after. Fills the slack regions with zeros.
-*/
-func RingBufferInitBuffer(buflen uint32, rb *RingBuffer) {
-	var new_data []byte
-	var i uint
-	size := 2 + int(buflen) + int(kSlackForEightByteHashingEverywhere)
-	if cap(rb.Data_) < size {
-		new_data = make([]byte, size)
+// RingBufferInitBuffer sizes the backing storage, preserving history only
+// when a stream grows from a short first write to a full ring.
+func RingBufferInitBuffer(size uint32, rb *RingBuffer) {
+	n := 2 + int(size) + HashLookahead
+	if cap(rb.Data_) < n {
+		data := make([]byte, n)
+		if rb.Pos_ != 0 {
+			copy(data, rb.Data_)
+		}
+		rb.Data_ = data
 	} else {
-		new_data = rb.Data_[:size]
+		rb.Data_ = rb.Data_[:n]
 	}
-	if rb.Data_ != nil {
-		copy(new_data, rb.Data_[:2+rb.Cur_size_+uint32(kSlackForEightByteHashingEverywhere)])
-	}
-
-	rb.Data_ = new_data
-	rb.Cur_size_ = buflen
+	rb.Cur_size_ = size
 	rb.Buffer_ = rb.Data_[2:]
-	rb.Data_[1] = 0
-	rb.Data_[0] = rb.Data_[1]
-	for i = 0; i < kSlackForEightByteHashingEverywhere; i++ {
-		rb.Buffer_[rb.Cur_size_+uint32(i)] = 0
-	}
+	clear(rb.Data_[:2])
+	clear(rb.Buffer_[size:])
 }
 
 func RingBufferWriteTail(bytes []byte, n uint, rb *RingBuffer) {
@@ -72,16 +64,10 @@ func RingBufferWriteTail(bytes []byte, n uint, rb *RingBuffer) {
 /* Push bytes into the ring buffer. */
 func RingBufferWrite(bytes []byte, n uint, rb *RingBuffer) {
 	if rb.Pos_ == 0 && uint32(n) < rb.Tail_size_ {
-		/* Special case for the first write: to process the first block, we don't
-		   need to allocate the whole ring-buffer and we don't need the tail
-		   either. However, we do this memory usage optimization only if the
-		   first write is less than the tail size, which is also the input block
-		   size, otherwise it is likely that other blocks will follow and we
-		   will need to reallocate to the full size anyway. */
-		rb.Pos_ = uint32(n)
-
-		RingBufferInitBuffer(rb.Pos_, rb)
+		// Defer the full window allocation until a second write arrives.
+		RingBufferInitBuffer(uint32(n), rb)
 		copy(rb.Buffer_, bytes[:n])
+		rb.Pos_ = uint32(n)
 		return
 	}
 

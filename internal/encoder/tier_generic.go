@@ -301,12 +301,16 @@ func (s *State) writeOutput(data []byte) {
 	if s.Err != nil {
 		return
 	}
+	if s.Dst == nil {
+		s.blockDst = append(s.blockDst, data...)
+		return
+	}
 	_, s.Err = s.Dst.Write(data)
 }
 
-func ensureInitialized(s *State) bool {
+func ensureInitialized(s *State) {
 	if s.IsInitialized {
-		return true
+		return
 	}
 
 	s.LastBytesBits = 0
@@ -329,7 +333,6 @@ func ensureInitialized(s *State) bool {
 	}
 
 	s.IsInitialized = true
-	return true
 }
 
 var kStaticContextMapContinuation = [64]uint32{
@@ -961,14 +964,12 @@ func copyInputToRingBuffer(s *State, inputSize uint, inputBuffer []byte) {
 	s.InputPos += uint64(inputSize)
 
 	if s.Ringbuffer_.Pos_ <= s.Ringbuffer_.Mask_ {
-		clear(s.Ringbuffer_.Buffer_[s.Ringbuffer_.Pos_:][:7])
+		clear(s.Ringbuffer_.Buffer_[s.Ringbuffer_.Pos_:][:common.HashLookahead])
 	}
 }
 
 func CompressStream(s *State, op int, availableIn *uint, nextIn *[]byte) bool {
-	if !ensureInitialized(s) {
-		return false
-	}
+	ensureInitialized(s)
 
 	if s.RemainingMetadataBytes != math.MaxUint32 {
 		if uint32(*availableIn) != s.RemainingMetadataBytes {

@@ -5,7 +5,28 @@ import (
 	"errors"
 	"io"
 	"testing"
+
+	upstream "github.com/andybalholm/brotli"
 )
+
+func TestBlockEncodeInterop(t *testing.T) {
+	// Exercise a partial chunk, an exact chunk and a subsequent partial
+	// chunk with the same destination at every quality.
+	src := bytes.Repeat([]byte("Brotli block encoder 0123456789\n"), 9000)
+	dst := make([]byte, 0, 2*len(src))
+	for q := BestSpeed; q <= BestCompression; q++ {
+		for _, n := range []int{0, 19, 1 << 16, 1<<18 + 1} {
+			encoded := Encode(dst, src[:n], q)
+			if len(encoded) == 0 || &encoded[0] != &dst[:1][0] {
+				t.Fatalf("Q%d size %d: destination not reused", q, n)
+			}
+			got, err := io.ReadAll(upstream.NewReader(bytes.NewReader(encoded)))
+			if err != nil || !bytes.Equal(got, src[:n]) {
+				t.Fatalf("Q%d size %d: upstream decoded %d bytes: %v", q, n, len(got), err)
+			}
+		}
+	}
+}
 
 func TestBlockDecodeAcrossWindowsAndMembers(t *testing.T) {
 	// Force repeated ring wraps, then an empty member and another window size.
@@ -31,6 +52,20 @@ func TestBlockDecodeAcrossWindowsAndMembers(t *testing.T) {
 	if got, err := Decode(dst, encoded[:len(encoded)-1]); got != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("truncated final member: got %d bytes, err %v", len(got), err)
 	}
+}
+
+func FuzzBlockRoundTrip(f *testing.F) {
+	f.Add([]byte{}, uint8(0))
+	f.Add([]byte("a short block"), uint8(1))
+	f.Add(bytes.Repeat([]byte("repeated text"), 12), uint8(6))
+	f.Fuzz(func(t *testing.T, src []byte, level uint8) {
+		q := int(level) % (BestCompression + 1)
+		compressed := Encode(nil, src, q)
+		got, err := DecodeLimit(nil, compressed, len(src))
+		if err != nil || !bytes.Equal(got, src) {
+			t.Fatalf("Q%d: decoded %d of %d bytes: %v", q, len(got), len(src), err)
+		}
+	})
 }
 
 func BenchmarkDecodeDestination(b *testing.B) {

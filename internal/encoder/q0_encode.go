@@ -83,13 +83,9 @@ func (e *Encoder) getTable(size uint) []int {
 
 func (e *Encoder) getStorage(size uint) []byte {
 	if uint(len(e.storage)) < size {
-		newStorage := make([]byte, size)
-		if len(e.storage) > 0 {
-			copy(newStorage, e.storage)
-		}
-		e.storage = newStorage
+		e.storage = make([]byte, size)
 	}
-	return e.storage
+	return e.storage[:size]
 }
 
 func (e *Encoder) writeHeader(lgwin uint, storageIx *uint, storage []byte) {
