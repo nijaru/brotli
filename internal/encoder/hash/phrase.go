@@ -177,8 +177,12 @@ func (h *phraseIndex[P, R]) FindLongestMatch(dict *common.EncoderDictionary, dat
 				probe = data[cur+best]
 			}
 		}
+		// Reuse the row and count already loaded for probing.
+		(*row)[count&(slots-1)] = P(pos)
+		h.long.counts[b] = count + 1
+	} else {
+		h.long.add(b, pos)
 	}
-	h.long.add(b, pos)
 	if out.Score == initial {
 		h.searchDictionary(dict, data[cur:], maxLen, maxBack+gap, maxDistance, out, false)
 	}

@@ -129,6 +129,7 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 	// Probe the far row first. An eight-byte match makes probing the
 	// short row redundant. Keep the loops local to avoid a call per
 	// search and let the compiler share bounds checks.
+	farDone := false
 	if best < maxLen && cur+best <= mask {
 		probe := data[cur+best]
 		count := h.far.counts[b]
@@ -158,7 +159,11 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 				probe = data[cur+best]
 			}
 		}
+		(*row)[count&(slots-1)] = P(pos)
+		h.far.counts[b] = count + 1
+		farDone = true
 	}
+	nearDone := false
 	if best < 8 && best < maxLen && cur+best <= mask {
 		probe := data[cur+best]
 		count := h.near.counts[a]
@@ -188,8 +193,16 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 				probe = data[cur+best]
 			}
 		}
+		(*row)[count&(slots-1)] = P(pos)
+		h.near.counts[a] = count + 1
+		nearDone = true
 	}
-	h.put(a, b, pos)
+	if !farDone {
+		h.far.add(b, pos)
+	}
+	if !nearDone {
+		h.near.add(a, pos)
+	}
 	if out.Score == initial {
 		h.searchDictionary(dict, data[cur:], maxLen, maxBack+gap, maxDistance, out, false)
 	}
