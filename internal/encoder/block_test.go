@@ -20,6 +20,38 @@ func TestSparseCommandStorage(t *testing.T) {
 	}
 }
 
+func TestBufferedFinish(t *testing.T) {
+	// Finishing an already buffered tail must give it the same last-block
+	// semantics as a slice encode, without a second empty parser pass.
+	for _, q := range []int{4, 5, 6, 7, 9, 10, 11} {
+		plan := NewPlan(q, 22, false)
+		var block, stream State
+		for _, n := range []int{4096, 131077, 19} {
+			if q >= 10 && n > 4096 {
+				continue
+			}
+			const phrase = "a recurring prefix and a few other bytes\n"
+			src := bytes.Repeat([]byte(phrase), n/len(phrase)+1)[:n]
+			InitState(&block, plan)
+			want := block.EncodeBlock(nil, src)
+			InitState(&stream, plan)
+			var dst bytes.Buffer
+			stream.Dst = &dst
+			p := src
+			available := uint(n)
+			if !CompressStream(&stream, operationProcess, &available, &p) || available != 0 {
+				t.Fatal("write failed")
+			}
+			if got := stream.Ringbuffer_.Cur_size_; got != uint32(n) {
+				t.Fatalf("Q%d: history %d, want %d", q, got, n)
+			}
+			if !CompressStream(&stream, operationFinish, &available, &p) || !bytes.Equal(dst.Bytes(), want) {
+				t.Fatalf("Q%d size %d: finished stream differs from block", q, n)
+			}
+		}
+	}
+}
+
 func TestBlockHistory(t *testing.T) {
 	plan := NewPlan(6, 18, false)
 	var s State

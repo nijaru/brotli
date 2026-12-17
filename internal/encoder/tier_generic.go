@@ -983,6 +983,12 @@ func CompressStream(s *State, op int, availableIn *uint, nextIn *[]byte) bool {
 		return encoderCompressStreamFast(s, op, availableIn, nextIn)
 	}
 
+	// A single Write can span several parser blocks. Reserve its history
+	// once rather than copying every earlier block at each growth step.
+	rb := &s.Ringbuffer_
+	if s.InputPos == 0 && *availableIn > inputBlockSize(s) && *availableIn < uint(rb.Size_) {
+		common.RingBufferInitBuffer(uint32(*availableIn), rb)
+	}
 	for {
 		remainingBlockSize := remainingInputBlockSize(s)
 
@@ -1001,8 +1007,9 @@ func CompressStream(s *State, op int, availableIn *uint, nextIn *[]byte) bool {
 
 		if s.StreamState == streamProcessing {
 			if remainingBlockSize == 0 || op != operationProcess {
-				isLast := (*availableIn == 0) && op == operationFinish &&
-					unprocessedInputSize(s) == 0
+				// All remaining input is already buffered. Finish it in this
+				// pass so the matcher can size a single-block stream exactly.
+				isLast := *availableIn == 0 && op == operationFinish
 				forceFlush := (*availableIn == 0) && op == operationFlush
 				updateSizeHint(s, *availableIn)
 				if !encodeData(s, isLast, forceFlush) {
