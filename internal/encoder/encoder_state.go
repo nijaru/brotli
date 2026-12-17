@@ -2,6 +2,7 @@ package encoder
 
 import (
 	"io"
+	"sync"
 
 	"github.com/nijaru/brotli/internal/common"
 )
@@ -57,6 +58,106 @@ type State struct {
 	IsMetadata             bool
 	MetaBlockRemainingLen  int
 	IsInitialized          bool
+}
+
+// workspace keeps the large reusable buffers from one completed stream.
+// Pools are keyed by Plan so reused buffers always match stream settings;
+// sync.Pool lets the runtime reclaim them under memory pressure.
+type workspace struct {
+	hasher             Handle
+	commands           []Command
+	storage            []byte
+	ringData           []byte
+	commandBuf         []uint32
+	literalBuf         []byte
+	largeTable         []int
+	largeTableSize     uint
+	zopfliNodes        []zopfliNode
+	zopfliMatches      []BackwardMatch
+	zopfliNumMatches   []byte
+	zopfliLiteralCosts []float32
+	zopfliCostDist     []float32
+}
+
+var workspacePools sync.Map // map[Plan]*sync.Pool of *workspace
+
+func workspacePool(plan Plan) *sync.Pool {
+	if v, ok := workspacePools.Load(plan); ok {
+		return v.(*sync.Pool)
+	}
+	v, _ := workspacePools.LoadOrStore(plan, new(sync.Pool))
+	return v.(*sync.Pool)
+}
+
+// ReleaseWorkspace detaches and retains the large buffers after a stream
+// completes. Scalar state and stream ownership stay with the caller.
+func (s *State) ReleaseWorkspace() {
+	if s == nil {
+		return
+	}
+	ws := &workspace{
+		hasher:             s.Hasher_,
+		commands:           s.Commands,
+		storage:            s.Storage,
+		ringData:           s.Ringbuffer_.Data_,
+		commandBuf:         s.CommandBuf,
+		literalBuf:         s.LiteralBuf,
+		largeTable:         s.LargeTable,
+		largeTableSize:     s.LargeTableSize,
+		zopfliNodes:        s.ZopfliNodes,
+		zopfliMatches:      s.ZopfliMatches,
+		zopfliNumMatches:   s.ZopfliNumMatches,
+		zopfliLiteralCosts: s.ZopfliLiteralCosts,
+		zopfliCostDist:     s.ZopfliCostDist,
+	}
+	s.Hasher_ = nil
+	s.Commands = nil
+	s.Storage = nil
+	s.Ringbuffer_.Data_ = nil
+	s.Ringbuffer_.Buffer_ = nil
+	s.CommandBuf = nil
+	s.LiteralBuf = nil
+	s.LargeTable = nil
+	s.LargeTableSize = 0
+	s.ZopfliNodes = nil
+	s.ZopfliMatches = nil
+	s.ZopfliNumMatches = nil
+	s.ZopfliLiteralCosts = nil
+	s.ZopfliCostDist = nil
+	s.blockDst = nil
+	s.Dst = nil
+	s.Err = nil
+	workspacePool(s.Plan).Put(ws)
+}
+
+// AttachWorkspace restores retained buffers for a stream with the same Plan.
+// Existing state, such as a Reset on an open Writer, is left untouched.
+func (s *State) AttachWorkspace(plan Plan) {
+	if s == nil {
+		return
+	}
+	if s.Hasher_ != nil || s.Commands != nil || s.Storage != nil || s.Ringbuffer_.Data_ != nil || s.CommandBuf != nil || s.LiteralBuf != nil || s.LargeTable != nil || s.ZopfliNodes != nil || s.ZopfliMatches != nil {
+		return
+	}
+	ws, _ := workspacePool(plan).Get().(*workspace)
+	if ws == nil {
+		return
+	}
+	s.Plan = plan
+	s.Hasher_ = ws.hasher
+	s.Commands = ws.commands
+	s.Storage = ws.storage
+	s.Ringbuffer_.Data_ = ws.ringData
+	s.Ringbuffer_.Buffer_ = nil
+	s.CommandBuf = ws.commandBuf
+	s.LiteralBuf = ws.literalBuf
+	s.LargeTable = ws.largeTable
+	s.LargeTableSize = ws.largeTableSize
+	s.ZopfliNodes = ws.zopfliNodes
+	s.ZopfliMatches = ws.zopfliMatches
+	s.ZopfliNumMatches = ws.zopfliNumMatches
+	s.ZopfliLiteralCosts = ws.zopfliLiteralCosts
+	s.ZopfliCostDist = ws.zopfliCostDist
 }
 
 // InitState initializes or resets the encoder state.

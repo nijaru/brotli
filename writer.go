@@ -118,6 +118,7 @@ func (w *Writer) Reset(dst io.Writer) {
 	if w.plan.Tier == encoder.TierQ0 {
 		w.q0State.Reset(lgwin)
 	} else {
+		w.genericState.AttachWorkspace(w.plan)
 		encoder.InitState(&w.genericState, w.plan)
 		w.genericState.Dst = dst
 	}
@@ -184,6 +185,9 @@ func (w *Writer) Close() error {
 	// If stream is already closed, it is reported by `writeChunk`.
 	_, err := w.writeChunk(nil, operationFinish)
 	w.dst = nil
+	if err == nil && w.plan.Tier != encoder.TierQ0 {
+		w.genericState.ReleaseWorkspace()
+	}
 	return err
 }
 

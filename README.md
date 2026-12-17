@@ -63,9 +63,12 @@ if _, err := io.Copy(os.Stdout, brotli.NewReader(&buf)); err != nil {
 ```
 
 Call `Close` to finish the stream before resetting or pooling a writer.
-`Writer.Reset` keeps the configuration. `Reader.Reset` and `Reader.ResetBytes`
-keep the configured limits and restart the output count. `ResetBytes` borrows
-its input, so don't modify it while reading.
+`Writer.Reset` keeps the configuration. Completed generic writers recycle
+internal working buffers for later writers with the same configuration through
+a `sync.Pool`, so the runtime can reclaim them under memory pressure.
+`Reader.Reset` and `Reader.ResetBytes` keep the configured limits and restart
+the output count. `ResetBytes` borrows its input, so don't modify it while
+reading.
 
 See the [examples](example_test.go) for `WriterPool`, `Reader.Lines`, and
 `Reader.Chunks`. Copy a chunk before retaining it past the current iteration.
