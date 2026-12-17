@@ -87,7 +87,16 @@ func (r *Reader) decodeError() error {
 func (r *Reader) DecodeBlock(dst []byte, limit int) ([]byte, error) {
 	out := output{dst: dst[:0], limit: limit}
 	for {
-		switch r.decodeMember(&out) {
+		workspace := r.ringbuffer
+		result := r.decodeMember(&out)
+		if out.direct {
+			// Detach the result before reuse, including on malformed input.
+			r.ringbuffer = workspace
+			r.ringbufferSize = 0
+			r.pos = 0
+			out.direct = false
+		}
+		switch result {
 		case decoderResultSuccess:
 			if len(r.in) == 0 {
 				return out.dst, nil

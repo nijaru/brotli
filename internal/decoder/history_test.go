@@ -31,6 +31,36 @@ func TestCopyHistory(t *testing.T) {
 	}
 }
 
+func TestLinearBlockHistory(t *testing.T) {
+	// C Brotli -q 6, one final block with a non-power-of-two history.
+	wire := []byte{0x5f, 0x76, 0x11, 0x01, 0x40, 0x60, 0x07, 0x6c, 0x9c, 0x1b, 0x0f, 0xe2, 0xb6, 0x48, 0xaa, 0x24, 0x04, 0xa4, 0x3b, 0x32}
+	want := bytes.Repeat([]byte("abcdXYZ"), 10001)
+	r := NewReader(nil)
+	r.ResetBytes(wire)
+	got, err := r.DecodeBlock(nil, len(want))
+	if err != nil || !bytes.Equal(got, want) || cap(got) != len(want) || r.ringbuffer != nil {
+		t.Fatalf("linear output: len=%d cap=%d history=%d err=%v", len(got), cap(got), len(r.ringbuffer), err)
+	}
+	r.ResetBytes(bytes.Repeat(wire, 2))
+	both, err := r.DecodeBlock(nil, 2*len(want))
+	if err != nil || !bytes.Equal(both, bytes.Repeat(want, 2)) {
+		t.Fatalf("concatenation: len=%d err=%v", len(both), err)
+	}
+	for cut := range len(wire) {
+		r.ResetBytes(wire[:cut])
+		if _, err := r.DecodeBlock(nil, len(want)); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("cut %d: %v", cut, err)
+		}
+	}
+	r.ResetBytes(wire)
+	if _, err := r.DecodeBlock(nil, len(want)-1); !errors.Is(err, ErrOutputLimitExceeded) {
+		t.Fatalf("limit: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("reader reused returned output as history")
+	}
+}
+
 func TestUncompressedMemberWithoutHistory(t *testing.T) {
 	// WBITS=22, three uncompressed bytes, empty last block.
 	member := []byte{0x0b, 1, 0x80, 'a', 'b', 'c', 3}

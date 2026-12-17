@@ -50,8 +50,6 @@ const (
 	decoderErrorAllocContextModes           = -21
 	decoderErrorAllocTreeGroups             = -22
 	decoderErrorAllocContextMap             = -25
-	decoderErrorAllocRingBuffer1            = -26
-	decoderErrorAllocRingBuffer2            = -27
 	decoderErrorAllocBlockTypeTrees         = -30
 	decoderErrorUnreachable                 = -31
 )
@@ -1304,13 +1302,34 @@ Dumps output.
 // A streaming call starts with p[:0] and limit len(p), so append can
 // never allocate. Block decoding keeps one output across all members.
 type output struct {
-	dst   []byte
-	limit int
+	dst    []byte
+	limit  int
+	direct bool
+}
+
+// A single final compressed block that fits its window needs linear
+// history only. When dst must grow anyway, decode into fresh output with
+// private write-ahead space. Never speculate into caller-owned capacity.
+func (out *output) prepareHistory(s *Reader) {
+	n := s.metaBlockRemainingLen
+	// Streaming output always has limit <= cap(dst), so it cannot qualify.
+	if s.isLastMetablock != 0 && s.ringbufferSize == 0 && len(out.dst) == 0 &&
+		n >= 32<<10 && n > cap(out.dst) && n <= out.limit && n < 1<<s.windowBits {
+		s.ringbuffer = make([]byte, n+int(kRingBufferWriteAheadSlack))
+		s.ringbufferSize = n
+		out.direct = true
+		return
+	}
+	ensureRingBuffer(s)
 }
 
 func writeRingBuffer(s *Reader, out *output, force bool) int {
 	if s.metaBlockRemainingLen < 0 {
 		return decoderErrorFormatBlockLength1
+	}
+	if out.direct {
+		out.dst = s.ringbuffer[:s.pos:s.ringbufferSize]
+		return decoderSuccess
 	}
 	start := s.ringbuffer[s.partialPosOut&uint(s.ringbufferMask):]
 	pending := unwrittenBytes(s, true)
@@ -1347,40 +1366,23 @@ func wrapRingBuffer(s *Reader) {
 	}
 }
 
-/*
-Allocates ring-buffer.
-
-	s->ringbufferSize MUST be updated by BrotliCalculateRingBufferSize before
-	this function is called.
-
-	Last two bytes of ring-buffer are initialized to 0, so context calculation
-	could be done uniformly for the first two and all other positions.
-*/
-func ensureRingBuffer(s *Reader) bool {
-	var old_ringbuffer []byte
+// Grow the reusable ring, preserving the history of this member.
+func ensureRingBuffer(s *Reader) {
 	if s.ringbufferSize == s.new_ringbufferSize {
-		return true
+		return
 	}
 	spaceNeeded := int(s.new_ringbufferSize) + int(kRingBufferWriteAheadSlack)
 	if cap(s.ringbuffer) >= spaceNeeded {
 		s.ringbuffer = s.ringbuffer[:spaceNeeded]
 	} else {
-		old_ringbuffer = s.ringbuffer
-		s.ringbuffer = make([]byte, spaceNeeded)
-	}
-
-	s.ringbuffer[s.new_ringbufferSize-2] = 0
-	s.ringbuffer[s.new_ringbufferSize-1] = 0
-
-	if old_ringbuffer != nil {
-		copy(s.ringbuffer, old_ringbuffer[:uint(s.pos)])
+		next := make([]byte, spaceNeeded)
+		copy(next, s.ringbuffer[:s.pos])
+		s.ringbuffer = next
 	}
 
 	s.ringbufferSize = s.new_ringbufferSize
 	s.ringbufferMask = s.new_ringbufferSize - 1
 	s.ringbufferEnd = s.ringbuffer[s.ringbufferSize:]
-
-	return true
 }
 
 func copyUncompressedBlockToOutput(out *output, s *Reader) int {
@@ -1399,9 +1401,7 @@ func copyUncompressedBlockToOutput(out *output, s *Reader) int {
 			return decoderSuccess
 		}
 	}
-	if !ensureRingBuffer(s) {
-		return decoderErrorAllocRingBuffer1
-	}
+	ensureRingBuffer(s)
 
 	/* State machine */
 	for {
@@ -1765,7 +1765,13 @@ CommandInner:
 		// need the last two bytes even if the previous one didn't.
 		var p1, p2 byte
 		if s.trivialLiteralContext == 0 {
-			p1, p2 = ringbuffer[(pos-1)&mask], ringbuffer[(pos-2)&mask]
+			if pos >= 2 {
+				p1, p2 = ringbuffer[pos-1], ringbuffer[pos-2]
+			} else if s.rbRoundtrips != 0 {
+				p1, p2 = ringbuffer[(pos-1)&mask], ringbuffer[(pos-2)&mask]
+			} else if pos == 1 {
+				p1 = ringbuffer[0]
+			}
 		}
 		for i > 0 {
 			if !checkInputAmountMaybeSafe(safe, br, 28) {
@@ -1960,7 +1966,11 @@ saveStateAndReturn:
 // copy doubles the initialized prefix, including for distance-one runs.
 func copyHistory(ring []byte, pos, distance, n int) {
 	dst := ring[pos : pos+n]
-	src := (pos - distance) & (len(ring) - 1)
+	// Linear block history need not have a power-of-two length.
+	src := pos - distance
+	if src < 0 {
+		src += len(ring)
+	}
 	seed := min(distance, n)
 	if first := copy(dst[:seed], ring[src:]); first < seed {
 		copy(dst[first:seed], ring[:seed-first])
@@ -2445,10 +2455,7 @@ func (s *Reader) decodeMember(out *output) int {
 				prepareLiteralDecoding(s)
 				s.dist_contextMapSlice = s.distContextMap
 				s.htreeCommand = []common.HuffmanCode(s.insertCopyHGroup.HTrees[0])
-				if !ensureRingBuffer(s) {
-					result = decoderErrorAllocRingBuffer2
-					break
-				}
+				out.prepareHistory(s)
 
 				s.state = stateCommandBegin
 			}
@@ -2603,10 +2610,6 @@ func decoderErrorString(c int) string {
 		return "TREE_GROUPS"
 	case decoderErrorAllocContextMap:
 		return "CONTEXT_MAP"
-	case decoderErrorAllocRingBuffer1:
-		return "RING_BUFFER_1"
-	case decoderErrorAllocRingBuffer2:
-		return "RING_BUFFER_2"
 	case decoderErrorAllocBlockTypeTrees:
 		return "BLOCK_TYPE_TREES"
 	case decoderErrorUnreachable:
