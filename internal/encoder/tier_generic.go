@@ -825,18 +825,6 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 		return true
 	}
 
-	{
-		newsize := len(s.Commands) + int(bytes)/2 + 1
-		if newsize > cap(s.Commands) {
-			newsize += int(bytes/4) + 16
-			newCommands := make([]Command, len(s.Commands), newsize)
-			if s.Commands != nil {
-				copy(newCommands, s.Commands)
-			}
-			s.Commands = newCommands
-		}
-	}
-
 	if s.Params.Hasher.Type_ == 0 {
 		s.Params.Hasher = s.Plan.hasher(s.Params.Size_hint)
 	}

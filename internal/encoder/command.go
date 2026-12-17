@@ -127,6 +127,18 @@ type Command struct {
 	Dist_prefix_ uint16
 }
 
+// reserveCommands leaves room for the pending literal tail as well as
+// the copies in this parse. Commands can span several input blocks.
+func reserveCommands(commands []Command, copies int) []Command {
+	need := len(commands) + copies + 1
+	if need <= cap(commands) {
+		return commands
+	}
+	next := make([]Command, len(commands), max(need, cap(commands)+cap(commands)/2))
+	copy(next, commands)
+	return next
+}
+
 /* distance_code is e.g. 0 for same-as-last short code, or 16 for offset 1. */
 func MakeCommand(
 	dist *common.DistanceParams,

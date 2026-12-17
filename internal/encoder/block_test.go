@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+func TestSparseCommandStorage(t *testing.T) {
+	// A large copy should not leave an input-sized command table in the pool.
+	src := bytes.Repeat([]byte("abcdefg"), 40000)
+	for _, q := range []int{3, 6, 9, 10, 11} {
+		var s State
+		InitState(&s, NewPlan(q, 22, false))
+		if got := s.EncodeBlock(nil, src); len(got) == 0 || len(got) > 1024 {
+			t.Fatalf("Q%d: unexpected compressed size %d", q, len(got))
+		}
+		if cap(s.Commands) > 256 {
+			t.Fatalf("Q%d retained space for %d commands", q, cap(s.Commands))
+		}
+	}
+}
+
 func TestBlockHistory(t *testing.T) {
 	plan := NewPlan(6, 18, false)
 	var s State

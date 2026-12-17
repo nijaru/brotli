@@ -852,7 +852,7 @@ func createZopfliBackwardReferences(
 	}
 	nodes_slice := (*nodes)[:num_bytes+1]
 	initZopfliNodes(nodes_slice, num_bytes+1)
-	zopfliComputeShortestPath(
+	copies := zopfliComputeShortestPath(
 		num_bytes,
 		position,
 		ringbuffer,
@@ -864,6 +864,7 @@ func createZopfliBackwardReferences(
 		literalCosts,
 		costDist,
 	)
+	*commands = reserveCommands(*commands, int(copies))
 	zopfliCreateCommands(
 		num_bytes,
 		position,
@@ -960,7 +961,7 @@ func createHqZopfliBackwardReferences(
 		*num_literals = orig_num_literals
 		*last_insert_len = orig_last_insert_len
 		copy(dist_cache, orig_dist_cache[:4])
-		zopfliIterate(
+		copies := zopfliIterate(
 			num_bytes,
 			position,
 			ringbuffer,
@@ -972,6 +973,11 @@ func createHqZopfliBackwardReferences(
 			matches,
 			nodes,
 		)
+		// Leave a little room for the revised path in the second pass.
+		if i == 0 {
+			copies += copies / 8
+		}
+		*commands = reserveCommands(*commands, int(copies))
 		zopfliCreateCommands(
 			num_bytes,
 			position,

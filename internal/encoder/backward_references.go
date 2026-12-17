@@ -82,6 +82,7 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 	}
 	spree := literalSpreeLengthForSparseSearch(p)
 	sparseAt := pos + spree
+	initial := len(s.Commands)
 	insert := s.LastInsertLen
 	for pos+keyLen < end {
 		*current = SearchResult{Score: minScore}
@@ -145,6 +146,9 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 			cache[3], cache[2], cache[1], cache[0] = cache[2], cache[1], cache[0], int(distance)
 			h.PrepareDistanceCache(cache)
 		}
+		if len(s.Commands) == cap(s.Commands) {
+			s.growLazyCommands(len(s.Commands)-initial, size, end-pos-length)
+		}
 		s.Commands = append(s.Commands, MakeCommand(&p.Dist, insert, length, current.Len_code_delta, code))
 		s.NumLiterals += insert
 		insert = 0
@@ -160,4 +164,26 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 		pos += length
 	}
 	s.LastInsertLen = insert + end - pos
+}
+
+// Sample command density before projecting the rest of the block. Pure
+// literal runs never call this, and long repeats need only the first batch.
+func (s *State) growLazyCommands(copies int, size, remaining uint) {
+	const sample = 64
+	extra := uint(sample)
+	if copies >= sample {
+		consumed := size - remaining
+		// Several input blocks may share a command buffer. Only project
+		// ahead on the first block, and never beyond the first MiB.
+		if s.LastProcessedPos == 0 {
+			remaining = max(size, min(s.Params.Size_hint, 1<<20, maxMetablockSize(&s.Params))) - consumed
+		}
+		extra = uint(uint64(copies+1) * uint64(remaining) / uint64(consumed))
+		extra += extra / 2
+		if s.Plan.Quality < MinQualityForBlockSplit {
+			extra = min(extra, MaxNumDelayedSymbols)
+		}
+	}
+	// Every copy consumes at least two bytes.
+	s.Commands = reserveCommands(s.Commands, 1+int(min(extra, remaining/2)))
 }
