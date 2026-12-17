@@ -43,7 +43,7 @@ type State struct {
 	// Zopfli reusable buffers (Q10-Q11)
 	ZopfliNodes        []zopfliNode
 	ZopfliMatches      []BackwardMatch
-	ZopfliNumMatches   []uint32
+	ZopfliNumMatches   []byte
 	ZopfliLiteralCosts []float32
 	ZopfliCostDist     []float32
 	TinyBuf            struct {

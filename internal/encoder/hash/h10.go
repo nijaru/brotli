@@ -48,8 +48,10 @@ type H10 struct {
 func (h *H10) Initialize(params *common.EncoderParams) {
 	h.window_mask_ = (1 << params.Lgwin) - 1
 	h.invalid_pos_ = uint32(0 - h.window_mask_)
-	var num_nodes uint = uint(1) << params.Lgwin
-	h.forest = make([]uint32, 2*num_nodes)
+	// Reserve known input once across chunks. A large advertised window
+	// alone must not force a multi-gigabyte allocation.
+	nodes := min(params.Size_hint, h.window_mask_+1, 4<<20)
+	h.forest = make([]uint32, 2*nodes)
 }
 
 func (h *H10) Prepare(one_shot bool, input_size uint, data []byte) {
@@ -303,6 +305,18 @@ func (h *H10) StitchToPreviousBlock(
 	ringbuffer []byte,
 	ringbuffer_mask uint,
 ) {
+	// Before the first wrap, every live node has an absolute index below
+	// the end of this block. Grow geometrically without changing the mask:
+	// previously stored child indices must stay valid across growth.
+	nodes := min(position+num_bytes, h.window_mask_+1)
+	if nodes > uint(len(h.forest))/2 {
+		nodes = min(max(nodes, uint(len(h.forest))), h.window_mask_+1)
+		forest := make([]uint32, 2*nodes)
+		if position != 0 {
+			copy(forest, h.forest)
+		}
+		h.forest = forest
+	}
 	if num_bytes >= h.HashTypeLength()-1 && position >= 128 {
 		var i_start uint = position - 128 + 1
 		var i_end uint = min(position, i_start+num_bytes)

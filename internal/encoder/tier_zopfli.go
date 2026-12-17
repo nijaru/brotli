@@ -729,7 +729,7 @@ func zopfliIterate(
 	gap uint,
 	dist_cache []int,
 	model *zopfliCostModel,
-	num_matches []uint32,
+	num_matches []byte,
 	matches []BackwardMatch,
 	nodes []zopfliNode,
 ) uint {
@@ -948,24 +948,17 @@ func createHqZopfliBackwardReferences(
 	num_literals *uint,
 	zNodes *[]zopfliNode,
 	zMatches *[]BackwardMatch,
-	zNumMatches *[]uint32,
+	zNumMatches *[]byte,
 	zLiteralCosts *[]float32,
 	zCostDist *[]float32,
 ) {
 	var max_backward_limit uint = common.MaxBackwardLimit(params.Lgwin)
 
-	// Grow reusable buffers lazily
-	for uint(cap(*zNumMatches)) < num_bytes {
-		*zNumMatches = make([]uint32, num_bytes)
-	}
-	num_matches := (*zNumMatches)[:num_bytes]
-
-	matches_size := uint(cap(*zMatches))
-	if matches_size < 4*num_bytes {
-		matches_size = 4 * num_bytes
-		*zMatches = make([]BackwardMatch, matches_size)
-	}
-	matches := (*zMatches)[:matches_size]
+	// Both parsing passes read the same packed list. H10 emits at most
+	// MaxNumMatchesH10 candidates per position, so each count fits in a byte.
+	const _ byte = MaxNumMatchesH10
+	num_matches := scratch(zNumMatches, int(num_bytes))
+	matches := (*zMatches)[:0]
 
 	var store_end uint
 	if num_bytes >= handle.StoreLookahead() {
@@ -973,100 +966,49 @@ func createHqZopfliBackwardReferences(
 	} else {
 		store_end = position
 	}
-	var cur_match_pos uint = 0
-	var i uint
-	var orig_num_literals uint
-	var orig_last_insert_len uint
-	var orig_dist_cache [4]int
-	var orig_num_commands int
+	var gap uint
+	h := handle.(*H10)
+	for i := uint(0); i+handle.HashTypeLength()-1 < num_bytes; i++ {
+		pos := position + i
+		start := len(matches)
+		// Start with one candidate per byte rather than four. Grow only
+		// when a denser parse needs room for another complete search.
+		if cap(matches)-start < MaxNumMatchesH10 {
+			size := max(int(num_bytes), 2*cap(matches), start+MaxNumMatchesH10)
+			next := make([]BackwardMatch, start, size)
+			copy(next, matches)
+			matches = next
+		}
+		n := FindAllMatchesH10(h, &params.Dictionary, ringbuffer, ringbuffer_mask,
+			pos, num_bytes-i, min(pos, max_backward_limit), gap, params,
+			matches[start:start+MaxNumMatchesH10])
+		matches = matches[:start+int(n)]
+		num_matches[i] = byte(n)
+		if n == 0 {
+			continue
+		}
+		longest := matches[len(matches)-1]
+		length := BackwardMatchLength(longest)
+		if length > MaxZopfliLenQuality11 {
+			// Only the longest copy is considered at a skipped position.
+			matches[start] = longest
+			matches = matches[:start+1]
+			num_matches[i] = 1
+			handle.StoreRange(ringbuffer, ringbuffer_mask, pos+1, min(pos+length, store_end))
+			clear(num_matches[i+1 : i+length])
+			i += length - 1
+		}
+	}
+	*zMatches = matches
+
 	var model zopfliCostModel
-	var gap uint = 0
-	var shadow_matches uint = 0
-	var new_array []BackwardMatch
-	for i = 0; i+handle.HashTypeLength()-1 < num_bytes; i++ {
-		var pos uint = position + i
-		var max_distance uint = min(pos, max_backward_limit)
-		var max_length uint = num_bytes - i
-		var num_found_matches uint
-		var cur_match_end uint
-		var j uint
-
-		/* Ensure that we have enough free slots. */
-		if matches_size < cur_match_pos+MaxNumMatchesH10+shadow_matches {
-			var new_size uint = matches_size
-			if new_size == 0 {
-				new_size = cur_match_pos + MaxNumMatchesH10 + shadow_matches
-			}
-
-			for new_size < cur_match_pos+MaxNumMatchesH10+shadow_matches {
-				new_size *= 2
-			}
-
-			new_array = make([]BackwardMatch, new_size)
-			if matches_size != 0 {
-				copy(new_array, matches[:matches_size])
-			}
-
-			*zMatches = new_array // persist grown buffer to state
-			matches = new_array
-			matches_size = new_size
-		}
-
-		num_found_matches = FindAllMatchesH10(
-			handle.(*H10),
-			&params.Dictionary,
-			ringbuffer,
-			ringbuffer_mask,
-			pos,
-			max_length,
-			max_distance,
-			gap,
-			params,
-			matches[cur_match_pos+shadow_matches:],
-		)
-		cur_match_end = cur_match_pos + num_found_matches
-		for j = cur_match_pos; j+1 < cur_match_end; j++ {
-			common.Assert(
-				BackwardMatchLength(
-					matches[j],
-				) <= BackwardMatchLength(
-					matches[j+1],
-				),
-			)
-		}
-
-		num_matches[i] = uint32(num_found_matches)
-		if num_found_matches > 0 {
-			var match_len uint = BackwardMatchLength(matches[cur_match_end-1])
-			if match_len > MaxZopfliLenQuality11 {
-				var skip uint = match_len - 1
-				matches[cur_match_pos] = matches[cur_match_end-1]
-				cur_match_pos++
-				num_matches[i] = 1
-
-				/* Add the tail of the copy to the hasher. */
-				handle.StoreRange(ringbuffer, ringbuffer_mask, pos+1, min(pos+match_len, store_end))
-				var pos uint = i
-				for i := 0; i < int(skip); i++ {
-					num_matches[pos+1:][i] = 0
-				}
-				i += skip
-			} else {
-				cur_match_pos = cur_match_end
-			}
-		}
-	}
-
-	orig_num_literals = *num_literals
-	orig_last_insert_len = *last_insert_len
-	copy(orig_dist_cache[:], dist_cache[:4])
-	orig_num_commands = len(*commands)
-	for uint(cap(*zNodes)) < num_bytes+1 {
-		*zNodes = make([]zopfliNode, num_bytes+1)
-	}
-	nodes := (*zNodes)[:num_bytes+1]
+	orig_num_literals := *num_literals
+	orig_last_insert_len := *last_insert_len
+	orig_dist_cache := [4]int(dist_cache[:4])
+	orig_num_commands := len(*commands)
+	nodes := scratch(zNodes, int(num_bytes)+1)
 	initZopfliCostModel(&model, &params.Dist, num_bytes, zLiteralCosts, zCostDist)
-	for i = 0; i < 2; i++ {
+	for i := range 2 {
 		initZopfliNodes(nodes, num_bytes+1)
 		if i == 0 {
 			zopfliCostModelSetFromLiteralCosts(&model, position, ringbuffer, ringbuffer_mask)

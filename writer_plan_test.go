@@ -3,8 +3,41 @@ package brotli
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"testing"
+
+	upstream "github.com/andybalholm/brotli"
 )
+
+func TestHighQualityHistoryGrowth(t *testing.T) {
+	// Force a short initial history, several growth steps and a wrap.
+	src := bytes.Repeat([]byte("small writes across a window boundary\n"), 2100)
+	for _, q := range []int{10, 11} {
+		var buf bytes.Buffer
+		w := NewWriterOptions(&buf, WriterOptions{Quality: q, LGWin: 16})
+		for _, n := range []int{len(src), 301, len(src)} {
+			buf.Reset()
+			w.Reset(&buf)
+			for pos := 0; pos < n; {
+				end := min(n, pos*2+137)
+				if _, err := w.Write(src[pos:end]); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				pos = end
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(upstream.NewReader(&buf))
+			if err != nil || !bytes.Equal(got, src[:n]) {
+				t.Fatalf("Q%d size %d: decoded %d: %v", q, n, len(got), err)
+			}
+		}
+	}
+}
 
 func TestWriterPlanAcrossReset(t *testing.T) {
 	small := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog\n"), 256)
