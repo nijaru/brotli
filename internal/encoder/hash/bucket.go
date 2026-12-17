@@ -186,6 +186,6 @@ func (h *bucketHasher[W]) FindLongestMatch(dict *common.EncoderDictionary, data 
 	bucket[count&h.blockMask] = uint32(pos)
 	h.num[key]++
 	if out.Score == initialScore {
-		searchInStaticDictionary(dict, h, data[cur:], maxLen, maxBack+gap, maxDistance, out, false)
+		h.searchDictionary(dict, data[cur:], maxLen, maxBack+gap, maxDistance, out, false)
 	}
 }

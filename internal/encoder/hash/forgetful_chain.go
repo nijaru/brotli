@@ -365,9 +365,8 @@ func (h *hashForgetfulChain) FindLongestMatch(
 	}
 
 	if out.Score == min_score {
-		searchInStaticDictionary(
+		h.searchDictionary(
 			dictionary,
-			h,
 			data[cur_ix_masked:],
 			max_length,
 			max_backward+gap,

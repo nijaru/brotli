@@ -110,7 +110,7 @@ func (h *dualIndex[N, F]) FindLongestMatch(dict *common.EncoderDictionary, data 
 	}
 	h.put(a, b, pos)
 	if out.Score == initial {
-		searchInStaticDictionary(dict, h, data[cur:], maxLen, maxBack+gap, maxDistance, out, false)
+		h.searchDictionary(dict, data[cur:], maxLen, maxBack+gap, maxDistance, out, false)
 	}
 }
 

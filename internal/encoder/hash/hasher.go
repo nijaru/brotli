@@ -109,91 +109,44 @@ func backwardReferencePenaltyUsingLastDistance(distance_short_code uint) uint {
 	return uint(39) + ((0x1CA10 >> (distance_short_code & 0xE)) & 0xE)
 }
 
-func testStaticDictionaryItem(
-	dict *common.EncoderDictionary,
-	item uint,
-	data []byte,
-	max_length uint,
-	max_backward uint,
-	max_distance uint,
-	out *SearchResult,
-) bool {
-	var len uint
-	var word_idx uint
-	var offset uint
-	var matchlen uint
-	var backward uint
-	var score uint
-	len = item & 0x1F
-	word_idx = item >> 5
-
-	words := dict.Words.(*common.Dictionary)
-	offset = uint(words.Offsets_by_length[len]) + len*word_idx
-	if len > max_length {
-		return false
-	}
-
-	matchlen = common.FindMatchLengthWithLimit(data, words.Data[offset:], uint(len))
-	if matchlen+uint(dict.CutoffTransformsCount) <= len || matchlen == 0 {
-		return false
-	}
-	{
-		var cut uint = len - matchlen
-		var transform_id uint = (cut << 2) + uint((dict.CutoffTransforms>>(cut*6))&0x3F)
-		backward = max_backward + 1 + word_idx + (transform_id << words.Size_bits_by_length[len])
-	}
-
-	if backward > max_distance {
-		return false
-	}
-
-	score = backwardReferenceScore(matchlen, backward)
-	if score < out.Score {
-		return false
-	}
-
-	out.Len = matchlen
-	out.Len_code_delta = int(len) - int(matchlen)
-	out.Distance = backward
-	out.Score = score
-	return true
-}
-
-func searchInStaticDictionary(
-	dict *common.EncoderDictionary,
-	handle Handle,
-	data []byte,
-	max_length uint,
-	max_backward uint,
-	max_distance uint,
-	out *SearchResult,
-	shallow bool,
-) {
-	var key uint
-	var i uint
-	var self *hasherCommon = handle.Common()
-	if self.dict_num_matches < self.dict_num_lookups>>7 {
+// The shallow plan checks just the first entry. Stop probing after
+// fewer than one successful lookup per 128 entries.
+func (h *hasherCommon) searchDictionary(dict *common.EncoderDictionary, data []byte, limit, back, maxDistance uint, out *SearchResult, shallow bool) {
+	if h.dict_num_matches < h.dict_num_lookups>>7 {
 		return
 	}
-
-	key = uint(hash14(data) << 1)
-	for i = 0; ; func() { i++; key++ }() {
-		var tmp uint
-		if shallow {
-			tmp = 1
-		} else {
-			tmp = 2
+	key := hash14(data) << 1
+	count := uint32(2)
+	if shallow {
+		count = 1
+	}
+	h.dict_num_lookups += uint(count)
+	for _, item := range dict.Hash_table[key : key+count] {
+		if item == 0 {
+			continue
 		}
-		if i >= tmp {
-			break
+		length, id := uint(item&31), uint(item>>5)
+		if length > limit {
+			continue
 		}
-		var item uint = uint(dict.Hash_table[key])
-		self.dict_num_lookups++
-		if item != 0 {
-			var item_matches bool = testStaticDictionaryItem(dict, item, data, max_length, max_backward, max_distance, out)
-			if item_matches {
-				self.dict_num_matches++
-			}
+		words := dict.Words
+		word := words.Data[uint(words.Offsets_by_length[length])+length*id:]
+		if data[0] != word[0] {
+			continue
+		}
+		matched := common.FindMatchLengthWithLimit(data, word, length)
+		cut := length - matched
+		if cut >= uint(dict.CutoffTransformsCount) {
+			continue
+		}
+		transform := cut<<2 + uint(dict.CutoffTransforms>>(cut*6)&63)
+		distance := back + 1 + id + (transform << words.Size_bits_by_length[length])
+		if distance > maxDistance {
+			continue
+		}
+		if score := backwardReferenceScore(matched, distance); score >= out.Score {
+			*out = SearchResult{Len: matched, Len_code_delta: int(cut), Distance: distance, Score: score}
+			h.dict_num_matches++
 		}
 	}
 }
@@ -282,26 +235,11 @@ func InitOrStitchToPreviousBlock(
 func newHasher(p common.HasherParams) Handle {
 	switch p.Type_ {
 	case 2:
-		return &hashLongestMatchQuickly{
-			bucketBits:    16,
-			bucketSweep:   1,
-			hashLen:       5,
-			useDictionary: true,
-		}
+		return newQuick(16, 1, 5, true)
 	case 3:
-		return &hashLongestMatchQuickly{
-			bucketBits:    16,
-			bucketSweep:   2,
-			hashLen:       5,
-			useDictionary: false,
-		}
+		return newQuick(16, 2, 5, false)
 	case 4:
-		return &hashLongestMatchQuickly{
-			bucketBits:    17,
-			bucketSweep:   4,
-			hashLen:       5,
-			useDictionary: true,
-		}
+		return newQuick(17, 4, 5, true)
 	case 5:
 		return &h5{}
 	case 6:
@@ -346,12 +284,7 @@ func newHasher(p common.HasherParams) Handle {
 			numLastDistancesToCheck: 16,
 		}
 	case 54:
-		return &hashLongestMatchQuickly{
-			bucketBits:    20,
-			bucketSweep:   4,
-			hashLen:       7,
-			useDictionary: false,
-		}
+		return newQuick(20, 4, 7, false)
 	case 55:
 		return &hashComposite{
 			ha: newHasher(common.HasherParams{Type_: 54}),

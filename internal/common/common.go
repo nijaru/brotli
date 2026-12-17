@@ -130,7 +130,7 @@ type EncoderParams struct {
 }
 
 type EncoderDictionary struct {
-	Words                 any
+	Words                 *Dictionary
 	CutoffTransformsCount uint32
 	CutoffTransforms      uint64
 	Hash_table            []uint16

@@ -96,12 +96,12 @@ func FindAllStaticDictionaryMatches(
 			w := StaticDictionaryWords[offset]
 			offset++
 			var l uint = uint(w.Len) & 0x1F
-			var n uint = uint(1) << d.Words.(*Dictionary).Size_bits_by_length[l]
+			var n uint = uint(1) << d.Words.Size_bits_by_length[l]
 			var id uint = uint(w.Idx)
 			end = !(w.Len&0x80 == 0)
 			w.Len = byte(l)
 			if w.Transform == 0 {
-				var matchlen uint = dictMatchLength(d.Words.(*Dictionary), data, id, l, max_length)
+				var matchlen uint = dictMatchLength(d.Words, data, id, l, max_length)
 				var minlen uint
 				var maxlen uint
 				var len uint
@@ -322,7 +322,7 @@ func FindAllStaticDictionaryMatches(
 			} else {
 				var is_all_caps bool = (w.Transform != TransformUppercaseFirst)
 
-				if !isMatch(d.Words.(*Dictionary), w, data, max_length) {
+				if !isMatch(d.Words, w, data, max_length) {
 					continue
 				}
 
@@ -450,13 +450,13 @@ func FindAllStaticDictionaryMatches(
 			w := StaticDictionaryWords[offset]
 			offset++
 			var l uint = uint(w.Len) & 0x1F
-			var n uint = uint(1) << d.Words.(*Dictionary).Size_bits_by_length[l]
+			var n uint = uint(1) << d.Words.Size_bits_by_length[l]
 			var id uint = uint(w.Idx)
 			end = !(w.Len&0x80 == 0)
 			w.Len = byte(l)
 			if w.Transform == 0 {
 				var s []byte
-				if !isMatch(d.Words.(*Dictionary), w, data[1:], max_length-1) {
+				if !isMatch(d.Words, w, data[1:], max_length-1) {
 					continue
 				}
 
@@ -516,7 +516,7 @@ func FindAllStaticDictionaryMatches(
 				var is_all_caps bool = (w.Transform != TransformUppercaseFirst)
 
 				var s []byte
-				if !isMatch(d.Words.(*Dictionary), w, data[1:], max_length-1) {
+				if !isMatch(d.Words, w, data[1:], max_length-1) {
 					continue
 				}
 
@@ -609,11 +609,11 @@ func FindAllStaticDictionaryMatches(
 				w := StaticDictionaryWords[offset]
 				offset++
 				var l uint = uint(w.Len) & 0x1F
-				var n uint = uint(1) << d.Words.(*Dictionary).Size_bits_by_length[l]
+				var n uint = uint(1) << d.Words.Size_bits_by_length[l]
 				var id uint = uint(w.Idx)
 				end = !(w.Len&0x80 == 0)
 				w.Len = byte(l)
-				if w.Transform == 0 && isMatch(d.Words.(*Dictionary), w, data[2:], max_length-2) {
+				if w.Transform == 0 && isMatch(d.Words, w, data[2:], max_length-2) {
 					if data[0] == 0xC2 {
 						addMatch(id+102*n, l+2, l, matches)
 						has_found_match = true
@@ -642,11 +642,11 @@ func FindAllStaticDictionaryMatches(
 				w := StaticDictionaryWords[offset]
 				offset++
 				var l uint = uint(w.Len) & 0x1F
-				var n uint = uint(1) << d.Words.(*Dictionary).Size_bits_by_length[l]
+				var n uint = uint(1) << d.Words.Size_bits_by_length[l]
 				var id uint = uint(w.Idx)
 				end = !(w.Len&0x80 == 0)
 				w.Len = byte(l)
-				if w.Transform == 0 && isMatch(d.Words.(*Dictionary), w, data[5:], max_length-5) {
+				if w.Transform == 0 && isMatch(d.Words, w, data[5:], max_length-5) {
 
 					var tmp int
 					if data[0] == ' ' {
