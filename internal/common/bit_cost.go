@@ -1,197 +1,97 @@
 package common
 
-/* Copyright 2013 Google Inc. All Rights Reserved.
+// Copyright 2013 Google Inc. All Rights Reserved.
+// Distributed under the MIT license. See LICENSE.
 
-   Distributed under MIT license.
-   See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
-*/
+import "math/bits"
 
-/* Functions to estimate the bit cost of Huffman trees. */
-func ShannonEntropy(population []uint32, size uint, total *uint) float64 {
-	var sum uint = 0
-	var retval float64 = 0
-	var population_end []uint32 = population[size:]
-	var p uint
-	for -cap(population) < -cap(population_end) {
-		p = uint(population[0])
-		population = population[1:]
-		sum += p
-		if p != 0 {
-			retval -= float64(p) * FastLog2(p)
-		}
+// Histogram comparisons repeatedly price the same small counts.
+var countBits = func() [2048]float64 {
+	var table [2048]float64
+	for i := 1; i < len(table); i++ {
+		table[i] = float64(i) * FastLog2(uint(i))
 	}
+	return table
+}()
 
-	if sum != 0 {
-		retval += float64(sum) * FastLog2(sum)
+func xlogx(n uint) float64 {
+	if n < uint(len(countBits)) {
+		return countBits[n]
 	}
-	*total = sum
-	return retval
+	return float64(n) * FastLog2(n)
 }
 
-func BitsEntropy(population []uint32, size uint) float64 {
-	var sum uint
-	var retval float64 = ShannonEntropy(population, size, &sum)
-	if retval < float64(sum) {
-		/* At least one bit per literal is needed. */
-		retval = float64(sum)
+func entropy(counts []uint32) (float64, uint) {
+	var total uint
+	var cost float64
+	for _, n := range counts {
+		total += uint(n)
+		cost -= xlogx(uint(n))
 	}
-
-	return retval
+	return cost + xlogx(total), total
 }
 
-const (
-	KOneSymbolHistogramCost   float64 = 12
-	KTwoSymbolHistogramCost   float64 = 20
-	KThreeSymbolHistogramCost float64 = 28
-	KFourSymbolHistogramCost  float64 = 37
-)
-
-func PopulationCostLiteral(histogram *HistogramLiteral) float64 {
-	var data_size uint = HistogramDataSizeLiteral()
-	var count int = 0
-	var s [5]uint
-	var i uint
-	if histogram.Total_count_ == 0 {
-		return KOneSymbolHistogramCost
-	}
-
-	for i = 0; i < data_size; i++ {
-		if histogram.Data_[i] > 0 {
-			s[count] = i
-			count++
-			if count > 4 {
-				break
-			}
-		}
-	}
-
-	if count == 1 {
-		return KOneSymbolHistogramCost
-	}
-
-	if count == 2 {
-		return KTwoSymbolHistogramCost + float64(histogram.Total_count_)
-	}
-
-	if count == 3 {
-		var histo0 uint32 = histogram.Data_[s[0]]
-		var histo1 uint32 = histogram.Data_[s[1]]
-		var histo2 uint32 = histogram.Data_[s[2]]
-		var histomax uint32 = histo0
-		if histo1 > histomax {
-			histomax = histo1
-		}
-		if histo2 > histomax {
-			histomax = histo2
-		}
-		return KThreeSymbolHistogramCost + 2*(float64(histo0)+float64(histo1)+float64(histo2)) - float64(
-			histomax,
-		)
-	}
-
-	if count == 4 {
-		var histo0 uint32 = histogram.Data_[s[0]]
-		var histo1 uint32 = histogram.Data_[s[1]]
-		var histo2 uint32 = histogram.Data_[s[2]]
-		var histo3 uint32 = histogram.Data_[s[3]]
-		var histomax uint32 = histo0
-		if histo1 > histomax {
-			histomax = histo1
-		}
-		if histo2 > histomax {
-			histomax = histo2
-		}
-		if histo3 > histomax {
-			histomax = histo3
-		}
-		return KFourSymbolHistogramCost + 3*(float64(histo0)+float64(histo1)+float64(histo2)+float64(histo3)) - 2*float64(
-			histomax,
-		)
-	}
-
-	var max_bits float64 = float64(Log2FloorNonZero(data_size-1) + 1)
-	var hist_bits float64 = ShannonEntropy(histogram.Data_[:], data_size, &i)
-	/* This approximation is too \`optimistic\` for small histograms,
-	   especially for those with many zeros. */
-	if hist_bits < 2.0*float64(histogram.Total_count_) {
-		hist_bits += 0.5 * float64(histogram.Total_count_)
-	}
-
-	return hist_bits + max_bits*float64(count)
+func ShannonEntropy(counts []uint32) float64 {
+	cost, _ := entropy(counts)
+	return cost
 }
 
-func PopulationCostCommand(histogram *HistogramCommand) float64 {
-	var data_size uint = HistogramDataSizeCommand()
-	var count int = 0
-	var i uint
-	if histogram.Total_count_ == 0 {
-		return KOneSymbolHistogramCost
-	}
-
-	for i = 0; i < data_size; i++ {
-		if histogram.Data_[i] > 0 {
-			count++
-			if count > 4 {
-				break
-			}
-		}
-	}
-
-	if count == 1 {
-		return KOneSymbolHistogramCost
-	}
-
-	if count == 2 {
-		return KTwoSymbolHistogramCost + float64(histogram.Total_count_)
-	}
-
-	if count == 3 {
-		return KThreeSymbolHistogramCost + 2*float64(histogram.Total_count_)
-	}
-
-	if count == 4 {
-		return KFourSymbolHistogramCost + 3*float64(histogram.Total_count_)
-	}
-
-	var max_bits float64 = float64(Log2FloorNonZero(data_size-1) + 1)
-	var hist_bits float64 = ShannonEntropy(histogram.Data_[:], data_size, &i)
-	return hist_bits + max_bits*float64(count)
+// BitsEntropy charges at least one bit per symbol for greedy splitting.
+func BitsEntropy(counts []uint32) float64 {
+	cost, total := entropy(counts)
+	return max(cost, float64(total))
 }
 
-func PopulationCostDistance(histogram *HistogramDistance) float64 {
-	var data_size uint = HistogramDataSizeDistance()
-	var count int = 0
-	var i uint
-	if histogram.Total_count_ == 0 {
-		return KOneSymbolHistogramCost
-	}
+var emptyCounts [NumDistanceSymbols]uint32
 
-	for i = 0; i < data_size; i++ {
-		if histogram.Data_[i] > 0 {
-			count++
-			if count > 4 {
-				break
-			}
+func PopulationCost(counts []uint32, total uint) float64 {
+	return MergedPopulationCost(counts, emptyCounts[:], total)
+}
+
+// MergedPopulationCost estimates a Huffman tree and its payload directly
+// from two populations. The clustering search only materializes accepted
+// merges. The first slice determines the alphabet size.
+func MergedPopulationCost(a, b []uint32, total uint) float64 {
+	width := bits.Len(uint(len(a) - 1))
+	if total == 0 {
+		return float64(4 + width)
+	}
+	b = b[:len(a)]
+	var largest, second uint32
+	var live, zeroBits, next int
+	var entropy float64
+	for i, x := range a {
+		n := x + b[i]
+		if n == 0 {
+			continue
 		}
+		live++
+		if live <= 4 {
+			second = max(second, min(largest, n))
+			largest = max(largest, n)
+		}
+		entropy -= xlogx(uint(n))
+		// Code 17 encodes zero runs in base eight. Trailing zeros are omitted.
+		if gap := i - next; gap > 0 {
+			zeroBits += min(2*gap, 5*((bits.Len(uint(gap))+2)/3))
+		}
+		next = i + 1
 	}
-
-	if count == 1 {
-		return KOneSymbolHistogramCost
+	// Simple trees store literal symbol IDs and have only two possible
+	// four-symbol shapes: 2/2/2/2 or 1/2/3/3.
+	header := float64(4 + width*live)
+	sum := float64(total)
+	switch live {
+	case 1:
+		return header
+	case 2:
+		return header + sum
+	case 3:
+		return header + 2*sum - float64(largest)
+	case 4:
+		return header + 1 + min(2*sum, 3*sum-2*float64(largest)-float64(second))
 	}
-
-	if count == 2 {
-		return KTwoSymbolHistogramCost + float64(histogram.Total_count_)
-	}
-
-	if count == 3 {
-		return KThreeSymbolHistogramCost + 2*float64(histogram.Total_count_)
-	}
-
-	if count == 4 {
-		return KFourSymbolHistogramCost + 3*float64(histogram.Total_count_)
-	}
-
-	var max_bits float64 = float64(Log2FloorNonZero(data_size-1) + 1)
-	var hist_bits float64 = ShannonEntropy(histogram.Data_[:], data_size, &i)
-	return hist_bits + max_bits*float64(count)
+	// Approximate the code-length tree with a fixed setup cost and
+	// 2.5 bits per nonzero depth, plus the zero runs measured above.
+	return xlogx(total) + entropy + float64(32+zeroBits) + 2.5*float64(live)
 }

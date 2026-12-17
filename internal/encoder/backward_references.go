@@ -44,7 +44,7 @@ const (
 // each bit above five per literal, credit the copy four more bits, down
 // to the usual minimum gain for high-entropy data.
 func matchThreshold(hist *[256]uint32) uint {
-	price := common.BitsEntropy(hist[:], uint(len(hist))) / literalSample
+	price := common.BitsEntropy(hist[:]) / literalSample
 	bits := 8 - 4*max(0, price-5)
 	return ScoreBase + uint(max(minMatchGain, bits*ScorePerBit))
 }

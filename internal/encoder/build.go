@@ -6,8 +6,6 @@ import (
 
 const maxStaticContexts = 13
 
-var buildMetaBlock_kMaxNumberOfHistograms uint = 256
-
 type blockSplitIterator struct {
 	split_  *BlockSplit
 	idx_    uint
@@ -186,7 +184,7 @@ func contextBlockSplitterFinishBlock(self *contextBlockSplitter, is_final bool) 
 		split.Types[0] = 0
 
 		for i = 0; i < num_contexts; i++ {
-			last_entropy[i] = common.BitsEntropy(histograms[i].Data_[:], self.alphabet_size_)
+			last_entropy[i] = common.BitsEntropy(histograms[i].Data_[:self.alphabet_size_])
 			last_entropy[num_contexts+i] = last_entropy[i]
 		}
 
@@ -209,13 +207,13 @@ func contextBlockSplitterFinishBlock(self *contextBlockSplitter, is_final bool) 
 		for i = 0; i < num_contexts; i++ {
 			var curr_histo_ix uint = self.curr_histogram_ix_ + i
 			var j uint
-			entropy[i] = common.BitsEntropy(histograms[curr_histo_ix].Data_[:], self.alphabet_size_)
+			entropy[i] = common.BitsEntropy(histograms[curr_histo_ix].Data_[:self.alphabet_size_])
 			for j = 0; j < 2; j++ {
 				var jx uint = j*num_contexts + i
 				var last_histogram_ix uint = self.last_histogram_ix_[j] + i
 				combined_histo[jx] = histograms[curr_histo_ix]
 				common.HistogramAddHistogramLiteral(&combined_histo[jx], &histograms[last_histogram_ix])
-				combined_entropy[jx] = common.BitsEntropy(combined_histo[jx].Data_[0:], self.alphabet_size_)
+				combined_entropy[jx] = common.BitsEntropy(combined_histo[jx].Data_[:self.alphabet_size_])
 				diff[j] += combined_entropy[jx] - entropy[i] - last_entropy[jx]
 			}
 		}
@@ -562,20 +560,7 @@ func BuildMetaBlock(
 		mb.Literal_histograms = mb.Literal_histograms[:mb.Literal_histograms_size]
 	}
 
-	ClusterHistogramsLiteral(
-		literal_histograms,
-		literal_histograms_size,
-		buildMetaBlock_kMaxNumberOfHistograms,
-		mb.Literal_histograms,
-		&mb.Literal_histograms_size,
-		mb.Literal_context_map,
-		&mb.Cluster_size_buf,
-		&mb.Clusters_buf,
-		&mb.Pairs_buf,
-		&mb.New_index_buf,
-		&mb.Literal_histograms_reindex_buf,
-	)
-	literal_histograms = nil
+	mb.Literal_histograms_size = literalModel.clusterContexts(&mb.split, literal_histograms, mb.Literal_histograms, mb.Literal_context_map)
 
 	if params.Disable_literal_context_modeling {
 		for i = mb.Literal_split.Num_types; i != 0; {
@@ -601,20 +586,7 @@ func BuildMetaBlock(
 		mb.Distance_histograms = mb.Distance_histograms[:mb.Distance_histograms_size]
 	}
 
-	ClusterHistogramsDistance(
-		distance_histograms,
-		mb.Distance_context_map_size,
-		buildMetaBlock_kMaxNumberOfHistograms,
-		mb.Distance_histograms,
-		&mb.Distance_histograms_size,
-		mb.Distance_context_map,
-		&mb.Cluster_size_buf,
-		&mb.Clusters_buf,
-		&mb.Pairs_buf,
-		&mb.New_index_buf,
-		&mb.Distance_histograms_reindex_buf,
-	)
-	distance_histograms = nil
+	mb.Distance_histograms_size = distanceModel.clusterContexts(&mb.split, distance_histograms, mb.Distance_histograms, mb.Distance_context_map)
 }
 
 func computeDistanceCost(
@@ -652,6 +624,6 @@ func computeDistanceCost(
 		}
 	}
 
-	*cost = common.PopulationCostDistance(&histo) + extra_bits
+	*cost = common.PopulationCost(histo.Data_[:], histo.Total_count_) + extra_bits
 	return true
 }

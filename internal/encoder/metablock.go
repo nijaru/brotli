@@ -31,16 +31,10 @@ type MetaBlockSplit struct {
 	Distance_histograms_size  uint
 
 	// Reusable buffers for BuildMetaBlock context modeling and block splitting
-	Literal_context_modes           []int
-	Literal_histograms_temp         []common.HistogramLiteral
-	Distance_histograms_temp        []common.HistogramDistance
-	Cluster_size_buf                []uint32
-	Clusters_buf                    []uint32
-	Pairs_buf                       []HistogramPair
-	New_index_buf                   []uint32
-	Literal_histograms_reindex_buf  []common.HistogramLiteral
-	Distance_histograms_reindex_buf []common.HistogramDistance
-	split                           splitWorkspace
+	Literal_context_modes    []int
+	Literal_histograms_temp  []common.HistogramLiteral
+	Distance_histograms_temp []common.HistogramDistance
+	split                    splitWorkspace
 }
 
 var metaBlockPool sync.Pool

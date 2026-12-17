@@ -23,7 +23,7 @@ func clusterSplit[T byte | uint16, H any](w *splitWorkspace, data []T, ids []byt
 	buf := scratch(storage, batchSize+estimate)[:batchSize]
 	sizes := scratch(&w.sizes, blocks)
 	const batchPairs = histogramsPerBatch * histogramsPerBatch / 2
-	pairs := scratch(&w.pairs, batchPairs+1)
+	pairs := scratch(&w.pairs, batchPairs)
 	var weights, local, active, remap [histogramsPerBatch]uint32
 	pos := 0
 	for first := 0; first < blocks; first += histogramsPerBatch {
@@ -34,13 +34,13 @@ func clusterSplit[T byte | uint16, H any](w *splitWorkspace, data []T, ids []byt
 			length := int(lengths[first+i])
 			m.add(&batch[i], data[pos:pos+length], uint(length))
 			pos += length
-			m.price(&batch[i])
+			m.histogramOps(&batch[i]).price()
 			weights[i] = 1
 			local[i] = uint32(i)
 			active[i] = uint32(i)
 		}
-		count := m.combine(batch, weights[:], local[:], active[:], pairs, uint(n), uint(n), histogramsPerBatch, batchPairs)
-		for _, index := range active[:count] {
+		survivors := m.combine(batch, weights[:n], local[:n], active[:n], pairs, histogramsPerBatch)
+		for _, index := range survivors {
 			id := len(buf) - batchSize
 			remap[index] = uint32(id)
 			sizes[id] = weights[index]
@@ -57,9 +57,8 @@ func clusterSplit[T byte | uint16, H any](w *splitWorkspace, data []T, ids []byt
 	for i := range clusters {
 		clusters[i] = uint32(i)
 	}
-	maxPairs := min(64*k, (k/2)*k)
-	pairs = scratch(&w.pairs, maxPairs+1)
-	final := m.combine(all, sizes, symbols, clusters, pairs, uint(k), uint(blocks), common.MaxNumberOfBlockTypes, uint(maxPairs))
+	pairs = scratch(&w.pairs, globalPairs(k))
+	clusters = m.combine(all, sizes, symbols, clusters, pairs, common.MaxNumberOfBlockTypes)
 	// Prefer the preceding type on ties, then number types by first use.
 	indices := scratch(&w.indices, k)
 	clear(indices)
@@ -70,15 +69,7 @@ func clusterSplit[T byte | uint16, H any](w *splitWorkspace, data []T, ids []byt
 		clear(buf[:1])
 		m.add(h, data[pos:pos+int(length)], uint(length))
 		pos += int(length)
-		score := m.distance(h, &all[best])
-		for _, candidate := range clusters[:final] {
-			if candidate == best {
-				continue
-			}
-			if d := m.distance(h, &all[candidate]); d < score {
-				best, score = candidate, d
-			}
-		}
+		best = m.closest(h, all, clusters, best)
 		if indices[best] == 0 {
 			out.Num_types++
 			indices[best] = uint32(out.Num_types)

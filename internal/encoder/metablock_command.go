@@ -91,7 +91,7 @@ func blockSplitterFinishBlockCommand(self *blockSplitterCommand, is_final bool) 
 		split.Lengths[0] = uint32(self.block_size_)
 
 		split.Types[0] = 0
-		last_entropy[0] = common.BitsEntropy(histograms[0].Data_[:], self.alphabet_size_)
+		last_entropy[0] = common.BitsEntropy(histograms[0].Data_[:self.alphabet_size_])
 		last_entropy[1] = last_entropy[0]
 		self.num_blocks_++
 		split.Num_types++
@@ -101,7 +101,7 @@ func blockSplitterFinishBlockCommand(self *blockSplitterCommand, is_final bool) 
 		}
 		self.block_size_ = 0
 	} else if self.block_size_ > 0 {
-		var entropy float64 = common.BitsEntropy(histograms[self.curr_histogram_ix_].Data_[:], self.alphabet_size_)
+		var entropy float64 = common.BitsEntropy(histograms[self.curr_histogram_ix_].Data_[:self.alphabet_size_])
 		var combined_histo [2]common.HistogramCommand
 		var combined_entropy [2]float64
 		var diff [2]float64
@@ -110,7 +110,7 @@ func blockSplitterFinishBlockCommand(self *blockSplitterCommand, is_final bool) 
 			var last_histogram_ix uint = self.last_histogram_ix_[j]
 			combined_histo[j] = histograms[self.curr_histogram_ix_]
 			common.HistogramAddHistogramCommand(&combined_histo[j], &histograms[last_histogram_ix])
-			combined_entropy[j] = common.BitsEntropy(combined_histo[j].Data_[0:], self.alphabet_size_)
+			combined_entropy[j] = common.BitsEntropy(combined_histo[j].Data_[:self.alphabet_size_])
 			diff[j] = combined_entropy[j] - entropy - last_entropy[j]
 		}
 

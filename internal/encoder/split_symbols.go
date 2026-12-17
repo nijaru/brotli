@@ -11,9 +11,7 @@ type splitModel[T byte | uint16, H any] struct {
 	alphabet, perHistogram, maxHistograms, stride int
 	switchCost                                    float64
 	add                                           func(*H, []T, uint)
-	price                                         func(*H)
-	combine                                       func([]H, []uint32, []uint32, []uint32, []HistogramPair, uint, uint, uint, uint) uint
-	distance                                      func(*H, *H) float64
+	histogramOps[H]
 }
 
 const maxSplitModels = 100
@@ -21,20 +19,23 @@ const maxSplitModels = 100
 var literalModel = splitModel[byte, common.HistogramLiteral]{
 	common.NumLiteralSymbols, 544, maxSplitModels, 70, 28.1,
 	common.HistogramAddVectorLiteral,
-	func(h *common.HistogramLiteral) { h.Bit_cost_ = common.PopulationCostLiteral(h) },
-	HistogramCombineLiteral, HistogramBitCostDistanceLiteral,
+	func(h *common.HistogramLiteral) histogramView {
+		return histogramView{h.Data_[:], &h.Total_count_, &h.Bit_cost_}
+	},
 }
 var commandModel = splitModel[uint16, common.HistogramCommand]{
 	common.NumCommandSymbols, 530, 50, 40, 13.5,
 	common.HistogramAddVectorCommand,
-	func(h *common.HistogramCommand) { h.Bit_cost_ = common.PopulationCostCommand(h) },
-	HistogramCombineCommand, HistogramBitCostDistanceCommand,
+	func(h *common.HistogramCommand) histogramView {
+		return histogramView{h.Data_[:], &h.Total_count_, &h.Bit_cost_}
+	},
 }
 var distanceModel = splitModel[uint16, common.HistogramDistance]{
 	common.NumDistanceSymbols, 544, 50, 40, 14.6,
 	common.HistogramAddVectorDistance,
-	func(h *common.HistogramDistance) { h.Bit_cost_ = common.PopulationCostDistance(h) },
-	HistogramCombineDistance, HistogramBitCostDistanceDistance,
+	func(h *common.HistogramDistance) histogramView {
+		return histogramView{h.Data_[:], &h.Total_count_, &h.Bit_cost_}
+	},
 }
 
 type splitWorkspace struct {
@@ -43,7 +44,7 @@ type splitWorkspace struct {
 	counts                                     []uint32
 	costs                                      []float64
 	lengths, symbols, sizes, clusters, indices []uint32
-	pairs                                      []HistogramPair
+	pairs                                      []histogramPair
 	literalHist                                []common.HistogramLiteral
 	commandHist                                []common.HistogramCommand
 	distanceHist                               []common.HistogramDistance

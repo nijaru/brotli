@@ -382,7 +382,7 @@ func shouldCompress_encode(
 				pos += kSampleRate
 			}
 
-			if common.BitsEntropy(literalHisto[:], 256) > bitCostThreshold {
+			if common.BitsEntropy(literalHisto[:]) > bitCostThreshold {
 				return false
 			}
 		}
@@ -422,18 +422,17 @@ func chooseContextMap(
 	twoPrefixHisto := [6]uint32{0}
 	var total uint
 	var i uint
-	var dummy uint
 	var entropy [4]float64
 	for i = 0; i < 9; i++ {
 		monogramHisto[i%3] += bigramHisto[i]
 		twoPrefixHisto[i%6] += bigramHisto[i]
 	}
 
-	entropy[1] = common.ShannonEntropy(monogramHisto[:], 3, &dummy)
-	entropy[2] = (common.ShannonEntropy(twoPrefixHisto[:], 3, &dummy) + common.ShannonEntropy(twoPrefixHisto[3:], 3, &dummy))
+	entropy[1] = common.ShannonEntropy(monogramHisto[:])
+	entropy[2] = (common.ShannonEntropy(twoPrefixHisto[:3]) + common.ShannonEntropy(twoPrefixHisto[3:]))
 	entropy[3] = 0
 	for i = 0; i < 3; i++ {
-		entropy[3] += common.ShannonEntropy(bigramHisto[3*i:], 3, &dummy)
+		entropy[3] += common.ShannonEntropy(bigramHisto[3*i : 3*i+3])
 	}
 
 	total = uint(monogramHisto[0] + monogramHisto[1] + monogramHisto[2])
@@ -479,7 +478,6 @@ func shouldUseComplexStaticContextMap(
 		contextHisto := [13][32]uint32{{0}}
 		var total uint32 = 0
 		var entropy [3]float64
-		var dummy uint
 		var i uint
 		utf8Lut := common.GetContextLUT(common.ModeUTF8)
 		/* To make entropy calculations faster and to fit on the stack, we collect
@@ -504,10 +502,10 @@ func shouldUseComplexStaticContextMap(
 			}
 		}
 
-		entropy[1] = common.ShannonEntropy(combinedHisto[:], 32, &dummy)
+		entropy[1] = common.ShannonEntropy(combinedHisto[:])
 		entropy[2] = 0
 		for i = 0; i < 13; i++ {
-			entropy[2] += common.ShannonEntropy(contextHisto[i][0:], 32, &dummy)
+			entropy[2] += common.ShannonEntropy(contextHisto[i][:])
 		}
 
 		entropy[0] = 1.0 / float64(total)
