@@ -82,11 +82,6 @@ func (h *dualIndex[P, N, F]) keys(data []byte) (uint32, uint32) {
 	return a, uint32(word * kHashMul64Long >> (63 - h.bits))
 }
 
-func (h *dualIndex[P, N, F]) put(a, b uint32, pos uint) {
-	h.near.add(a, pos)
-	h.far.add(b, pos)
-}
-
 // Only the newest short prefix gates the full search. Still index the
 // eight-byte context: a later copy can start inside this run.
 func (h *dualIndex[P, N, F]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
@@ -121,7 +116,14 @@ func (h *dualIndex[P, N, F]) Store(data []byte, mask, pos uint) {
 func (h *dualIndex[P, N, F]) StoreRange(data []byte, mask, start, end uint) {
 	for i := start; i < end; i++ {
 		a, b := h.keys(data[i&mask:])
-		h.put(a, b, i)
+		ncount := h.near.counts[a]
+		nrow := &h.near.positions[a]
+		(*nrow)[ncount&uint32(len(*nrow)-1)] = P(i)
+		h.near.counts[a] = ncount + 1
+		fcount := h.far.counts[b]
+		frow := &h.far.positions[b]
+		(*frow)[fcount&uint32(len(*frow)-1)] = P(i)
+		h.far.counts[b] = fcount + 1
 	}
 }
 
@@ -129,7 +131,77 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 	cur := pos & mask
 	initial := out.Score
 	out.Len, out.Len_code_delta = 0, 0
-	best := checkRecent(data, mask, cache, h.params.Num_last_distances_to_check, pos, maxLen, maxBack, 0, out)
+	// Keep recent-distance probes local; they run at every search and
+	// the generic helper costs a call plus a bounds-heavy slice loop.
+	best := uint(0)
+	if best < maxLen && cur <= mask {
+		probe := data[cur]
+		countDist := min(h.params.Num_last_distances_to_check, 4)
+		for code := 0; code < countDist; code++ {
+			distance := uint(cache[code])
+			if distance == 0 || distance > pos || distance > maxBack {
+				continue
+			}
+			prev := (pos - distance) & mask
+			if prev+best > mask || data[prev+best] != probe {
+				continue
+			}
+			n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
+			if n < 3 && !(n == 2 && code < 2) {
+				continue
+			}
+			score := backwardReferenceScoreUsingLastDistance(n)
+			if code != 0 {
+				score -= backwardReferencePenaltyUsingLastDistance(uint(code))
+			}
+			if score > out.Score {
+				best = n
+				out.Len, out.Distance, out.Score = n, distance, score
+				if best >= maxLen || cur+best > mask {
+					break
+				}
+				probe = data[cur+best]
+			}
+		}
+		for start, countDist := 4, h.params.Num_last_distances_to_check; start < countDist && best < maxLen; start += 6 {
+			base := cache[(start-4)/6]
+			if !common.NearPair(data, pos, mask, base) {
+				continue
+			}
+			offsets := [6]int{base - 1, base + 1, base - 2, base + 2, base - 3, base + 3}
+			if best >= maxLen || cur+best > mask {
+				break
+			}
+			probe := data[cur+best]
+			for i, d := range offsets {
+				code := start + i
+				distance := uint(d)
+				if distance == 0 || distance > pos || distance > maxBack {
+					continue
+				}
+				prev := (pos - distance) & mask
+				if prev+best > mask || data[prev+best] != probe {
+					continue
+				}
+				n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
+				if n < 3 && !(n == 2 && code < 2) {
+					continue
+				}
+				score := backwardReferenceScoreUsingLastDistance(n)
+				if code != 0 {
+					score -= backwardReferencePenaltyUsingLastDistance(uint(code))
+				}
+				if score > out.Score {
+					best = n
+					out.Len, out.Distance, out.Score = n, distance, score
+					if best >= maxLen || cur+best > mask {
+						break
+					}
+					probe = data[cur+best]
+				}
+			}
+		}
+	}
 	a, b := h.keys(data[cur:])
 
 	// Probe the far row first. An eight-byte match makes probing the
