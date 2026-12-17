@@ -9,6 +9,30 @@ import (
 	"github.com/nijaru/brotli/internal/common"
 )
 
+func TestBucketSearchImprovesMatch(t *testing.T) {
+	// The newest candidate matches four bytes, the next eight, and the
+	// oldest twelve. Each improvement moves the probe to a different byte.
+	data := make([]byte, 64)
+	copy(data, "abcdefghijkl")
+	copy(data[16:], "abcdefgh")
+	copy(data[32:], "abcd")
+	copy(data[48:], "abcdefghijkl")
+	for _, typ := range []int{5, 6} {
+		h := NewHasher(typ)
+		params := common.HasherParams{Bucket_bits: 8, Block_bits: 2, Hash_len: 4}
+		h.Common().params = params
+		h.Initialize(&common.EncoderParams{Hasher: params})
+		for _, pos := range []uint{0, 16, 32} {
+			h.Store(data, 63, pos)
+		}
+		var got SearchResult
+		h.FindLongestMatch(nil, data, 63, nil, 48, 12, 48, 0, 48, &got)
+		if got.Len != 12 || got.Distance != 48 {
+			t.Errorf("H%d: got length %d, distance %d; want 12, 48", typ, got.Len, got.Distance)
+		}
+	}
+}
+
 func BenchmarkStoreRangeH5(b *testing.B) {
 	params := &common.EncoderParams{
 		Hasher: common.HasherParams{
