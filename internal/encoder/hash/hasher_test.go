@@ -4,10 +4,60 @@ import (
 	"bytes"
 	"math/bits"
 	"math/rand"
+	"reflect"
 	"testing"
 
 	"github.com/nijaru/brotli/internal/common"
 )
+
+func TestLiteralScanHistory(t *testing.T) {
+	// Each position must enter the index exactly once, even when a scan
+	// hands control back to the parser early. Use small tables to force
+	// collisions and repeated passes through the circular rows.
+	data := pseudoRandom(4096)
+	copy(data[3000:], data[2900:3000])
+	for _, p := range []common.HasherParams{
+		{Type_: 5, Bucket_bits: 6, Block_bits: 4},
+		{Type_: 6, Bucket_bits: 6, Block_bits: 5, Hash_len: 5},
+		{Type_: DualIndex, Bucket_bits: 6, Block_bits: 3},
+		{Type_: DualIndex, Bucket_bits: 6, Block_bits: 5},
+	} {
+		makeIndex := func() Handle {
+			h := newHasher(p)
+			h.Common().params = p
+			h.Initialize(&common.EncoderParams{Hasher: p})
+			h.Prepare(false, 0, data)
+			return h
+		}
+		h, want := makeIndex(), makeIndex()
+		scanner := h.(interface {
+			ScanLiterals([]byte, uint, uint, uint, uint) uint
+		})
+		const mask = 4095
+		hit := false
+		for pos := uint(0); pos < 4088; {
+			stop := min(pos+97, 4088)
+			next := scanner.ScanLiterals(data, mask, pos, stop, 512)
+			if next < pos || next > stop {
+				t.Fatalf("H%d: scan returned %d outside [%d,%d]", p.Type_, next, pos, stop)
+			}
+			want.StoreRange(data, mask, pos, next)
+			if !reflect.DeepEqual(h, want) {
+				t.Fatalf("H%d: history differs at %d", p.Type_, next)
+			}
+			if next < stop {
+				hit = true
+				h.StoreRange(data, mask, next, next+1)
+				want.StoreRange(data, mask, next, next+1)
+				next++
+			}
+			pos = next
+		}
+		if !hit {
+			t.Fatalf("H%d: never resumed full search", p.Type_)
+		}
+	}
+}
 
 func TestBucketSearchImprovesMatch(t *testing.T) {
 	// The newest candidate matches four bytes, the next eight, and the

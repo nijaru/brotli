@@ -137,12 +137,12 @@ func BenchmarkDecodeFrontier(b *testing.B) {
 	}
 }
 
-func TestDualIndexInterop(t *testing.T) {
+func TestBalancedEncoderInterop(t *testing.T) {
 	inputs := frontierInputs(t)
 	var output bytes.Buffer
-	for q := 7; q <= 9; q++ {
+	for q := 5; q <= 9; q++ {
 		w := NewWriterLevel(&output, q)
-		for _, src := range [][]byte{inputs["text"][:4096], inputs["text"], inputs["large"], inputs["random"], inputs["logs"][:4096]} {
+		for _, src := range [][]byte{inputs["text"][:4096], inputs["text"], inputs["large"], inputs["random"], inputs["records"], inputs["logs"][:4096]} {
 			output.Reset()
 			w.Reset(&output)
 			if _, err := w.Write(src); err != nil {

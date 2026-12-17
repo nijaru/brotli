@@ -68,6 +68,28 @@ func (h *bucketHasher[W]) insert(key, pos uint) {
 	h.num[key]++
 }
 
+// With no separate short-prefix index, check a few recent candidates
+// before passing over a bucket. A collision in its newest slot alone
+// would otherwise hide useful copies on large inputs.
+func (h *bucketHasher[W]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
+	for ; pos < end; pos++ {
+		cur := data[pos&mask:]
+		key := h.key(cur)
+		n := uint(h.num[key])
+		for i := uint(1); i <= min(n, 4); i++ {
+			prev := uint(h.buckets[(key<<h.blockBits)+((n-i)&h.blockMask)])
+			if pos-prev > window {
+				break
+			}
+			if binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
+				return pos
+			}
+		}
+		h.insert(key, pos)
+	}
+	return pos
+}
+
 func (h *bucketHasher[W]) Store(data []byte, mask, pos uint) {
 	h.insert(h.key(data[pos&mask:]), pos)
 }

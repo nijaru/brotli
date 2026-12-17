@@ -83,6 +83,24 @@ func (h *dualIndex[N, F]) put(a, b uint32, pos uint) {
 	h.far.add(b, pos)
 }
 
+// Only the newest short prefix gates the full search. Still index the
+// eight-byte context: a later copy can start inside this run.
+func (h *dualIndex[N, F]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
+	for ; pos < end; pos++ {
+		cur := data[pos&mask:]
+		a, b := h.keys(cur)
+		if count := h.near.counts[a]; count != 0 {
+			row := &h.near.positions[a]
+			prev := uint((*row)[(count-1)&uint32(len(*row)-1)])
+			if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
+				break
+			}
+		}
+		h.put(a, b, pos)
+	}
+	return pos
+}
+
 // Sparse search calls Store on isolated positions in literal runs.
 // Keep those inexpensive probes out of the longer-context index.
 func (h *dualIndex[N, F]) Store(data []byte, mask, pos uint) {
