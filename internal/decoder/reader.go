@@ -85,7 +85,7 @@ func (r *Reader) decodeError() error {
 // DecodeBlock consumes the entire input supplied by ResetBytes. Unlike Read,
 // it can grow the destination and knows that no more input will arrive.
 func (r *Reader) DecodeBlock(dst []byte, limit int) ([]byte, error) {
-	out := output{dst: dst[:0], limit: limit}
+	out := output{dst: dst[:0], limit: limit, block: true}
 	for {
 		workspace := r.ringbuffer
 		result := r.decodeMember(&out)

@@ -1008,6 +1008,14 @@ func FuzzDecodeLimit(f *testing.F) {
 		// Exercise output growth, exact-limit probes, and window rejection.
 		_, _ = DecodeWithLimits(nil, data, 64*1024, 30)
 		_, _ = DecodeWithLimits(nil, data, 64*1024, 16)
+		// Compare short borrowed histories, including malformed tails,
+		// against the separate ring used for small fresh outputs.
+		var dst [512]byte
+		got, err := DecodeLimit(dst[:0], data, len(dst))
+		want, refErr := DecodeLimit(nil, data, len(dst))
+		if (err == nil) != (refErr == nil) || !bytes.Equal(got, want) {
+			t.Fatalf("borrowed history: %d bytes (%v), fresh: %d (%v)", len(got), err, len(want), refErr)
+		}
 	})
 }
 

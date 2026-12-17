@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"testing"
+
+	"github.com/nijaru/brotli/internal/common"
 )
 
 func TestCopyHistory(t *testing.T) {
@@ -31,15 +33,36 @@ func TestCopyHistory(t *testing.T) {
 	}
 }
 
+// C Brotli -q 6, one final block with a non-power-of-two history.
+func linearFixture() (wire, want []byte) {
+	wire = []byte{0x5f, 0x76, 0x11, 0x01, 0x40, 0x60, 0x07, 0x6c, 0x9c, 0x1b, 0x0f, 0xe2, 0xb6, 0x48, 0xaa, 0x24, 0x04, 0xa4, 0x3b, 0x32}
+	return wire, bytes.Repeat([]byte("abcdXYZ"), 10001)
+}
+
 func TestLinearBlockHistory(t *testing.T) {
-	// C Brotli -q 6, one final block with a non-power-of-two history.
-	wire := []byte{0x5f, 0x76, 0x11, 0x01, 0x40, 0x60, 0x07, 0x6c, 0x9c, 0x1b, 0x0f, 0xe2, 0xb6, 0x48, 0xaa, 0x24, 0x04, 0xa4, 0x3b, 0x32}
-	want := bytes.Repeat([]byte("abcdXYZ"), 10001)
+	wire, want := linearFixture()
 	r := NewReader(nil)
 	r.ResetBytes(wire)
 	got, err := r.DecodeBlock(nil, len(want))
 	if err != nil || !bytes.Equal(got, want) || cap(got) != len(want) || r.ringbuffer != nil {
 		t.Fatalf("linear output: len=%d cap=%d history=%d err=%v", len(got), cap(got), len(r.ringbuffer), err)
+	}
+	// Decode into an exact destination and one with guard bytes. Neither
+	// may become reader workspace, including on truncated input.
+	for _, extra := range []int{0, 64} {
+		dst := bytes.Repeat([]byte{0xa5}, len(want)+extra)
+		r.ResetBytes(wire)
+		result, err := r.DecodeBlock(dst[:0], len(want))
+		if err != nil || !bytes.Equal(result, want) || &result[0] != &dst[0] || cap(result) != len(dst) || r.ringbuffer != nil {
+			t.Fatalf("borrowed history: len=%d cap=%d history=%d err=%v", len(result), cap(result), len(r.ringbuffer), err)
+		}
+		r.ResetBytes(wire[:len(wire)-1])
+		if _, err := r.DecodeBlock(dst[:0], len(want)); !errors.Is(err, io.ErrUnexpectedEOF) || r.ringbuffer != nil {
+			t.Fatalf("truncated borrowed history: %v", err)
+		}
+		if !bytes.Equal(dst[len(want):], bytes.Repeat([]byte{0xa5}, extra)) {
+			t.Fatal("wrote beyond declared block")
+		}
 	}
 	r.ResetBytes(bytes.Repeat(wire, 2))
 	both, err := r.DecodeBlock(nil, 2*len(want))
@@ -58,6 +81,42 @@ func TestLinearBlockHistory(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatal("reader reused returned output as history")
+	}
+}
+
+func TestOverlappingBlockInput(t *testing.T) {
+	wire, want := linearFixture()
+	for _, offset := range []int{-4, 0, 17, len(want)} {
+		buf := make([]byte, 4+len(want)+len(wire))
+		src := buf[4+offset:][:len(wire)]
+		copy(src, wire)
+		dst := buf[4:][:len(want)]
+		r := NewReader(nil)
+		r.ResetBytes(src)
+		got, err := r.DecodeBlock(dst, len(want))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("offset %d: %v", offset, err)
+		}
+		if (r.ringbuffer != nil) != (offset < len(want)) {
+			t.Fatalf("offset %d: unexpected history allocation", offset)
+		}
+	}
+}
+
+func TestTransformTail(t *testing.T) {
+	trans := common.GetTransforms()
+	word := []byte("transformation")
+	for index := 0; index < int(trans.Num_transforms); index++ {
+		var want [kRingBufferWriteAheadSlack]byte
+		n := common.TransformDictionaryWord(want[:], word, len(word), trans, index)
+		for limit := 0; limit <= n; limit++ {
+			var dst [kRingBufferWriteAheadSlack + 1]byte
+			dst[limit] = 0xa5
+			got := transformWord(dst[:limit], word, len(word), trans, index)
+			if got != n || !bytes.Equal(dst[:limit], want[:limit]) || dst[limit] != 0xa5 {
+				t.Fatalf("transform %d limit %d: got %d, want %d", index, limit, got, n)
+			}
+		}
 	}
 }
 

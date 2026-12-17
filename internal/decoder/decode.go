@@ -1,6 +1,8 @@
 package decoder
 
 import (
+	"unsafe"
+
 	"github.com/nijaru/brotli/internal/common"
 )
 
@@ -1304,23 +1306,39 @@ Dumps output.
 type output struct {
 	dst    []byte
 	limit  int
+	block  bool
 	direct bool
 }
 
-// A single final compressed block that fits its window needs linear
-// history only. When dst must grow anyway, decode into fresh output with
-// private write-ahead space. Never speculate into caller-owned capacity.
+// Overlapping input must be consumed before the destination is written.
+// Compare addresses only; no pointer is reconstructed from an integer.
+func overlaps(a, b []byte) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	x := uintptr(unsafe.Pointer(unsafe.SliceData(a)))
+	y := uintptr(unsafe.Pointer(unsafe.SliceData(b)))
+	return x-y < uintptr(len(b)) || y-x < uintptr(len(a))
+}
+
+// A single final compressed block that fits its window needs no ring.
+// Limit history to the declared output, even if dst has spare capacity.
 func (out *output) prepareHistory(s *Reader) {
 	n := s.metaBlockRemainingLen
-	// Streaming output always has limit <= cap(dst), so it cannot qualify.
-	if s.isLastMetablock != 0 && s.ringbufferSize == 0 && len(out.dst) == 0 &&
-		n >= 32<<10 && n > cap(out.dst) && n <= out.limit && n < 1<<s.windowBits {
-		s.ringbuffer = make([]byte, n+int(kRingBufferWriteAheadSlack))
-		s.ringbufferSize = n
-		out.direct = true
+	if !out.block || s.isLastMetablock == 0 || s.ringbufferSize != 0 || len(out.dst) != 0 ||
+		n > out.limit || n >= 1<<s.windowBits || (n < 32<<10 && n > cap(out.dst)) {
+		ensureRingBuffer(s)
 		return
 	}
-	ensureRingBuffer(s)
+	if n > cap(out.dst) {
+		out.dst = make([]byte, 0, n)
+	} else if overlaps(out.dst[:n], s.in) {
+		ensureRingBuffer(s)
+		return
+	}
+	s.ringbuffer = out.dst[:n:n]
+	s.ringbufferSize = n
+	out.direct = true
 }
 
 func writeRingBuffer(s *Reader, out *output, force bool) int {
@@ -1328,7 +1346,7 @@ func writeRingBuffer(s *Reader, out *output, force bool) int {
 		return decoderErrorFormatBlockLength1
 	}
 	if out.direct {
-		out.dst = s.ringbuffer[:s.pos:s.ringbufferSize]
+		out.dst = out.dst[:s.pos]
 		return decoderSuccess
 	}
 	start := s.ringbuffer[s.partialPosOut&uint(s.ringbufferMask):]
@@ -1898,7 +1916,7 @@ CommandPostDecodeLiterals:
 				if transform_idx == int(trans.CutOffTransforms[0]) {
 					copy(ringbuffer[pos:], word[:uint(len)])
 				} else {
-					len = common.TransformDictionaryWord(ringbuffer[pos:], word, int(len), trans, transform_idx)
+					len = transformWord(ringbuffer[pos:], word, len, trans, transform_idx)
 				}
 
 				pos += int(len)
@@ -1922,9 +1940,9 @@ CommandPostDecodeLiterals:
 		s.distRbIdx++
 		s.metaBlockRemainingLen -= i
 
-		// Most matches are short, contiguous and non-repeating. The ring
-		// has write-ahead slack, so these copies can use fixed-width loads.
-		if i > distance || distance > pos || pos+i >= rSize {
+		// Linear history has no write-ahead space. Use exact copies near
+		// its end, and fixed-width loads and stores everywhere else.
+		if i > distance || distance > pos || pos+i >= rSize || pos+32 > len(ringbuffer) {
 			goto CommandPostWrapCopy
 		}
 		src := pos - distance
@@ -1959,6 +1977,18 @@ saveStateAndReturn:
 	s.pos = pos
 	s.loopCounter = i
 	return result
+}
+
+// A dictionary transform can expand before the decoder knows its length.
+// Stage only the tail of linear output, which has no write-ahead space.
+func transformWord(dst, word []byte, n int, trans *common.Transforms, index int) int {
+	if len(dst) >= int(kRingBufferWriteAheadSlack) {
+		return common.TransformDictionaryWord(dst, word, n, trans, index)
+	}
+	var tmp [kRingBufferWriteAheadSlack]byte
+	size := common.TransformDictionaryWord(tmp[:], word, n, trans, index)
+	copy(dst, tmp[:size])
+	return size
 }
 
 // copyHistory expands one contiguous destination span. The first period
