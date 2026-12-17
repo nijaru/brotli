@@ -16,7 +16,7 @@ func TestDualIndexKeepsLongContext(t *testing.T) {
 		data[i*16+7] = byte(64 + i)
 	}
 	copy(data[768:], data[:16])
-	var h dualIndex[[16]uint32, [32]uint32]
+	var h dualIndex[uint32, [16]uint32, [32]uint32]
 	h.params = common.HasherParams{Bucket_bits: 15, Block_bits: 5, Num_last_distances_to_check: 16}
 	h.Initialize(nil)
 	h.Prepare(true, 1024, data)
@@ -32,7 +32,7 @@ func TestDualIndexKeepsLongContext(t *testing.T) {
 }
 
 func TestDualIndexTinyStitches(t *testing.T) {
-	var h dualIndex[[16]uint32, [32]uint32]
+	var h dualIndex[uint32, [16]uint32, [32]uint32]
 	h.params = common.HasherParams{Bucket_bits: 15, Block_bits: 5, Num_last_distances_to_check: 16}
 	data := make([]byte, 64)
 	h.Prepare(true, 64, data)

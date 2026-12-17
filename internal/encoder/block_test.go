@@ -20,6 +20,28 @@ func TestSparseCommandStorage(t *testing.T) {
 	}
 }
 
+func TestCompactIndexParity(t *testing.T) {
+	// A reused encoder can already have wide positions. Its search order
+	// must agree with a fresh encoder at the largest compact input size.
+	src := make([]byte, 1<<16+1)
+	for i := range src {
+		src[i] = byte((i * i >> 9) ^ i)
+	}
+	copy(src[len(src)-4000:], src[200:4200])
+	for q := 5; q <= 9; q++ {
+		plan := NewPlan(q, 22, false)
+		var fresh, reused State
+		InitState(&reused, plan)
+		reused.EncodeBlock(nil, src)
+		InitState(&reused, plan)
+		InitState(&fresh, plan)
+		block := src[:1<<16]
+		if !bytes.Equal(fresh.EncodeBlock(nil, block), reused.EncodeBlock(nil, block)) {
+			t.Fatalf("Q%d: position width changed output", q)
+		}
+	}
+}
+
 func TestBufferedFinish(t *testing.T) {
 	// Finishing an already buffered tail must give it the same last-block
 	// semantics as a slice encode, without a second empty parser pass.

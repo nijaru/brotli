@@ -13,19 +13,19 @@ const PhraseIndex = 8
 // slot and spend the search budget on phrases sharing a fifth byte.
 // Extending the hash rather than the search distinguishes continuations
 // of frequent prefixes without walking all their recent occurrences.
-type phraseIndex[R positionRow] struct {
+type phraseIndex[P position, R positionRow[P]] struct {
 	hasherCommon
-	short []uint32
-	long  positionRows[R]
+	short []P
+	long  positionRows[P, R]
 	shift uint
 }
 
-func (*phraseIndex[R]) HashTypeLength() uint             { return 5 }
-func (*phraseIndex[R]) StoreLookahead() uint             { return 5 }
-func (*phraseIndex[R]) Initialize(*common.EncoderParams) {}
-func (*phraseIndex[R]) PrepareDistanceCache([]int)       {} // Only the four base distances.
+func (*phraseIndex[P, R]) HashTypeLength() uint             { return 5 }
+func (*phraseIndex[P, R]) StoreLookahead() uint             { return 5 }
+func (*phraseIndex[P, R]) Initialize(*common.EncoderParams) {}
+func (*phraseIndex[P, R]) PrepareDistanceCache([]int)       {} // Only the four base distances.
 
-func (h *phraseIndex[R]) Prepare(oneShot bool, size uint, _ []byte) {
+func (h *phraseIndex[P, R]) Prepare(oneShot bool, size uint, _ []byte) {
 	bits := 15
 	if oneShot && size <= 1<<15 {
 		bits = 12
@@ -35,7 +35,7 @@ func (h *phraseIndex[R]) Prepare(oneShot bool, size uint, _ []byte) {
 	}
 	h.shift = uint(32 - bits)
 	if cap(h.short) < 2<<bits {
-		h.short = make([]uint32, 2<<bits)
+		h.short = make([]P, 2<<bits)
 	} else {
 		h.short = h.short[:2<<bits]
 		clear(h.short)
@@ -43,14 +43,14 @@ func (h *phraseIndex[R]) Prepare(oneShot bool, size uint, _ []byte) {
 	h.long.reset(1 << bits)
 }
 
-func (h *phraseIndex[R]) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
+func (h *phraseIndex[P, R]) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
 	const tail = 4
 	if pos+size > tail {
 		h.StoreRange(data, mask, pos-min(pos, tail), min(pos, pos+size-tail))
 	}
 }
 
-func (h *phraseIndex[R]) keys(p []byte) (uint32, uint32) {
+func (h *phraseIndex[P, R]) keys(p []byte) (uint32, uint32) {
 	prefix := binary.LittleEndian.Uint32(p) * KHashMul32
 	return prefix >> (h.shift - 1), (prefix + uint32(p[4])*0x9e3779b9) >> h.shift
 }
@@ -59,7 +59,7 @@ func (h *phraseIndex[R]) keys(p []byte) (uint32, uint32) {
 // matching. Collisions can hide a match, but never create a copy: the
 // normal search verifies and prices every candidate. Populate both
 // indexes so a later copy can start anywhere inside this literal run.
-func (h *phraseIndex[R]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
+func (h *phraseIndex[P, R]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
 	for ; pos < end; pos++ {
 		cur := data[pos&mask:]
 		a, b := h.keys(cur)
@@ -69,33 +69,33 @@ func (h *phraseIndex[R]) ScanLiterals(data []byte, mask, pos, end, window uint) 
 				break
 			}
 		}
-		h.short[a] = uint32(pos + 1)
+		h.short[a] = P(pos + 1)
 		h.long.add(b, pos)
 	}
 	return pos
 }
 
 // Sparse probes in literal runs only populate the direct index.
-func (h *phraseIndex[R]) Store(data []byte, mask, pos uint) {
+func (h *phraseIndex[P, R]) Store(data []byte, mask, pos uint) {
 	a, _ := h.keys(data[pos&mask:])
-	h.short[a] = uint32(pos + 1)
+	h.short[a] = P(pos + 1)
 }
 
-func (h *phraseIndex[R]) StoreRange(data []byte, mask, start, end uint) {
+func (h *phraseIndex[P, R]) StoreRange(data []byte, mask, start, end uint) {
 	for i := start; i < end; i++ {
 		a, b := h.keys(data[i&mask:])
-		h.short[a] = uint32(i + 1)
+		h.short[a] = P(i + 1)
 		h.long.add(b, i)
 	}
 }
 
-func (h *phraseIndex[R]) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, maxLen, maxBack, gap, maxDistance uint, out *SearchResult) {
+func (h *phraseIndex[P, R]) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, maxLen, maxBack, gap, maxDistance uint, out *SearchResult) {
 	cur := pos & mask
 	initial := out.Score
 	out.Len, out.Len_code_delta = 0, 0
 	a, b := h.keys(data[cur:])
 	last := h.short[a]
-	h.short[a] = uint32(pos + 1) // Zero marks an unused slot.
+	h.short[a] = P(pos + 1) // Zero marks an unused slot.
 	best := checkRecent(data, mask, cache[:4], pos, maxLen, maxBack, 0, out)
 	if best < 5 && last != 0 {
 		prev := uint(last - 1)

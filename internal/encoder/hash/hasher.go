@@ -10,6 +10,7 @@ import (
 type hasherCommon struct {
 	params           common.HasherParams
 	Is_prepared_     bool
+	compact          bool
 	dict_num_lookups uint
 	dict_num_matches uint
 }
@@ -200,18 +201,29 @@ func HasherSetup(
 	input_size uint,
 	is_last bool,
 ) {
-	if *handle == nil || (*handle).Common().params != params.Hasher {
-		h := newHasher(params.Hasher)
-		h.Common().params = params.Hasher
+	oneShot := position == 0 && is_last
+	// Only a complete first block bounds every position in the stream.
+	// Phrase keys need five bytes of lookahead, so even position+1 fits
+	// in uint16. Reuse a wider index across resets, but never the reverse.
+	bounded := oneShot && input_size <= 1<<16
+	h := *handle
+	if h == nil || h.Common().params != params.Hasher || (h.Common().compact && !bounded) {
+		p := params.Hasher
+		if bounded && (p.Type_ == PhraseIndex || p.Type_ == DualIndex) {
+			h = newIndex[uint16](p)
+			h.Common().compact = true
+		} else {
+			h = newHasher(p)
+		}
+		h.Common().params = p
 		h.Initialize(params)
 		*handle = h
 	}
-	h := *handle
 	c := h.Common()
 	if c.Is_prepared_ {
 		return
 	}
-	h.Prepare(position == 0 && is_last, input_size, data)
+	h.Prepare(oneShot, input_size, data)
 	if position == 0 {
 		c.dict_num_lookups, c.dict_num_matches = 0, 0
 	}
@@ -232,6 +244,33 @@ func InitOrStitchToPreviousBlock(
 	self.StitchToPreviousBlock(input_size, position, data, mask)
 }
 
+func newIndex[P position](p common.HasherParams) Handle {
+	switch p.Type_ {
+	case PhraseIndex:
+		switch p.Block_bits {
+		case 3:
+			return &phraseIndex[P, [8]P]{}
+		case 4:
+			return &phraseIndex[P, [16]P]{}
+		default:
+			panic("invalid phrase index depth")
+		}
+	case DualIndex:
+		switch p.Block_bits {
+		case 3:
+			return &dualIndex[P, [8]P, [8]P]{}
+		case 4:
+			return &dualIndex[P, [16]P, [16]P]{}
+		case 5:
+			return &dualIndex[P, [16]P, [32]P]{}
+		default:
+			panic("invalid dual index depth")
+		}
+	default:
+		panic("invalid matcher index")
+	}
+}
+
 func newHasher(p common.HasherParams) Handle {
 	switch p.Type_ {
 	case 2:
@@ -244,26 +283,8 @@ func newHasher(p common.HasherParams) Handle {
 		return &h5{}
 	case 6:
 		return &h6{}
-	case PhraseIndex:
-		switch p.Block_bits {
-		case 3:
-			return &phraseIndex[[8]uint32]{}
-		case 4:
-			return &phraseIndex[[16]uint32]{}
-		default:
-			panic("invalid phrase index depth")
-		}
-	case DualIndex:
-		switch p.Block_bits {
-		case 3:
-			return &dualIndex[[8]uint32, [8]uint32]{}
-		case 4:
-			return &dualIndex[[16]uint32, [16]uint32]{}
-		case 5:
-			return &dualIndex[[16]uint32, [32]uint32]{}
-		default:
-			panic("invalid dual index depth")
-		}
+	case PhraseIndex, DualIndex:
+		return newIndex[uint32](p)
 	case 10:
 		return &H10{}
 	case 35:

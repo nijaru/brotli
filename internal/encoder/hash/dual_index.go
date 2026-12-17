@@ -11,24 +11,27 @@ const DualIndex = 9
 
 // Index short prefixes and eight-byte contexts separately. Frequent short
 // prefixes must not evict a rare long phrase from the history.
-type dualIndex[N, F positionRow] struct {
+type dualIndex[P position, N, F positionRow[P]] struct {
 	hasherCommon
-	near positionRows[N]
-	far  positionRows[F]
+	near positionRows[P, N]
+	far  positionRows[P, F]
 	bits uint
 }
 
+// Select the position width once per index, not on each insertion or probe.
+type position interface{ uint16 | uint32 }
+
 // A row is a power-of-two circular queue. Separate counters keep resets
 // proportional to the number of keys rather than to the search depth.
-type positionRow interface {
-	[8]uint32 | [16]uint32 | [32]uint32
+type positionRow[P position] interface {
+	[8]P | [16]P | [32]P
 }
-type positionRows[R positionRow] struct {
+type positionRows[P position, R positionRow[P]] struct {
 	positions []R
 	counts    []uint32
 }
 
-func (r *positionRows[R]) reset(keys int) {
+func (r *positionRows[P, R]) reset(keys int) {
 	if cap(r.counts) >= keys {
 		r.counts = r.counts[:keys]
 		r.positions = r.positions[:keys]
@@ -39,21 +42,21 @@ func (r *positionRows[R]) reset(keys int) {
 	r.positions = make([]R, keys)
 }
 
-func (r *positionRows[R]) add(key uint32, pos uint) {
+func (r *positionRows[P, R]) add(key uint32, pos uint) {
 	n := r.counts[key]
 	row := &r.positions[key]
-	(*row)[n&uint32(len(*row)-1)] = uint32(pos)
+	(*row)[n&uint32(len(*row)-1)] = P(pos)
 	r.counts[key] = n + 1
 }
 
-func (*dualIndex[N, F]) HashTypeLength() uint { return 8 }
-func (*dualIndex[N, F]) StoreLookahead() uint { return 8 }
-func (h *dualIndex[N, F]) PrepareDistanceCache(cache []int) {
+func (*dualIndex[P, N, F]) HashTypeLength() uint { return 8 }
+func (*dualIndex[P, N, F]) StoreLookahead() uint { return 8 }
+func (h *dualIndex[P, N, F]) PrepareDistanceCache(cache []int) {
 	prepareDistanceCache(cache, h.params.Num_last_distances_to_check)
 }
-func (*dualIndex[N, F]) Initialize(*common.EncoderParams) {}
+func (*dualIndex[P, N, F]) Initialize(*common.EncoderParams) {}
 
-func (h *dualIndex[N, F]) Prepare(oneShot bool, size uint, _ []byte) {
+func (h *dualIndex[P, N, F]) Prepare(oneShot bool, size uint, _ []byte) {
 	h.bits = uint(h.params.Bucket_bits)
 	if oneShot && size <= 1<<15 {
 		h.bits = 11
@@ -62,7 +65,7 @@ func (h *dualIndex[N, F]) Prepare(oneShot bool, size uint, _ []byte) {
 	h.far.reset(2 << h.bits)
 }
 
-func (h *dualIndex[N, F]) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
+func (h *dualIndex[P, N, F]) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
 	// Insert exactly the old positions that gained eight bytes of
 	// lookahead. Flush can divide a prefix across several tiny blocks.
 	const tail = 7
@@ -72,20 +75,20 @@ func (h *dualIndex[N, F]) StitchToPreviousBlock(size, pos uint, data []byte, mas
 	}
 }
 
-func (h *dualIndex[N, F]) keys(data []byte) (uint32, uint32) {
+func (h *dualIndex[P, N, F]) keys(data []byte) (uint32, uint32) {
 	word := binary.LittleEndian.Uint64(data)
 	a := uint32(word) * KHashMul32 >> (32 - h.bits)
 	return a, uint32(word * kHashMul64Long >> (63 - h.bits))
 }
 
-func (h *dualIndex[N, F]) put(a, b uint32, pos uint) {
+func (h *dualIndex[P, N, F]) put(a, b uint32, pos uint) {
 	h.near.add(a, pos)
 	h.far.add(b, pos)
 }
 
 // Only the newest short prefix gates the full search. Still index the
 // eight-byte context: a later copy can start inside this run.
-func (h *dualIndex[N, F]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
+func (h *dualIndex[P, N, F]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
 	for ; pos < end; pos++ {
 		cur := data[pos&mask:]
 		a, b := h.keys(cur)
@@ -103,19 +106,19 @@ func (h *dualIndex[N, F]) ScanLiterals(data []byte, mask, pos, end, window uint)
 
 // Sparse search calls Store on isolated positions in literal runs.
 // Keep those inexpensive probes out of the longer-context index.
-func (h *dualIndex[N, F]) Store(data []byte, mask, pos uint) {
+func (h *dualIndex[P, N, F]) Store(data []byte, mask, pos uint) {
 	a, _ := h.keys(data[pos&mask:])
 	h.near.add(a, pos)
 }
 
-func (h *dualIndex[N, F]) StoreRange(data []byte, mask, start, end uint) {
+func (h *dualIndex[P, N, F]) StoreRange(data []byte, mask, start, end uint) {
 	for i := start; i < end; i++ {
 		a, b := h.keys(data[i&mask:])
 		h.put(a, b, i)
 	}
 }
 
-func (h *dualIndex[N, F]) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, maxLen, maxBack, gap, maxDistance uint, out *SearchResult) {
+func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, maxLen, maxBack, gap, maxDistance uint, out *SearchResult) {
 	cur := pos & mask
 	initial := out.Score
 	out.Len, out.Len_code_delta = 0, 0
@@ -134,7 +137,7 @@ func (h *dualIndex[N, F]) FindLongestMatch(dict *common.EncoderDictionary, data 
 	}
 }
 
-func probeRow[R positionRow](data []byte, mask, pos, maxLen, maxBack, best uint, out *SearchResult, r *positionRows[R], key uint32, minLen uint) uint {
+func probeRow[P position, R positionRow[P]](data []byte, mask, pos, maxLen, maxBack, best uint, out *SearchResult, r *positionRows[P, R], key uint32, minLen uint) uint {
 	cur := pos & mask
 	if best >= maxLen || cur+best > mask {
 		return best

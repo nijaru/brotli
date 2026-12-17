@@ -191,6 +191,7 @@ func BenchmarkWriterLifecycle(b *testing.B) {
 	}{
 		{name: "small_512B", size: 512},
 		{name: "medium_8KiB", size: 8 << 10},
+		{name: "medium_48KiB", size: 48 << 10},
 		{name: "large_64KiB", size: 64 << 10},
 	}
 	levels := []int{BestSpeed, DefaultCompression, 9, BestCompression}

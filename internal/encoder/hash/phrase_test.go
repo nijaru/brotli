@@ -3,7 +3,7 @@ package hash
 import "testing"
 
 func TestPhraseIndexContinuations(t *testing.T) {
-	var h phraseIndex[[8]uint32]
+	var h phraseIndex[uint32, [8]uint32]
 	data := make([]byte, 1024)
 	h.Prepare(true, 1024, data)
 	copy(data, "name: alice")
@@ -42,7 +42,7 @@ func TestScanLiterals(t *testing.T) {
 	}
 	copy(data[62:], []byte{17, 18, 19, 20, 21})
 	copy(data[:3], data[64:67])
-	var h phraseIndex[[16]uint32]
+	var h phraseIndex[uint32, [16]uint32]
 	h.Prepare(false, 64, data)
 	if got := h.ScanLiterals(data, 63, 12, 62, 63); got != 62 {
 		t.Fatalf("scan stopped at %d before limit", got)
@@ -69,7 +69,7 @@ func TestScanLiterals(t *testing.T) {
 }
 
 func TestPhraseIndexReuse(t *testing.T) {
-	var h phraseIndex[[16]uint32]
+	var h phraseIndex[uint32, [16]uint32]
 	data := make([]byte, 64)
 	for _, size := range []uint{1 << 16, 4096, 32768, 1 << 16} {
 		h.Prepare(true, size, data)

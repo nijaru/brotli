@@ -10,6 +10,36 @@ import (
 	"github.com/nijaru/brotli/internal/common"
 )
 
+func TestIndexPositionWidth(t *testing.T) {
+	const size = 1 << 16
+	data := pseudoRandom(size + 1)
+	for _, typ := range []int{PhraseIndex, DualIndex} {
+		p := common.EncoderParams{Hasher: common.HasherParams{Type_: typ, Block_bits: 4, Bucket_bits: 10, Num_last_distances_to_check: 4}}
+		for _, next := range []struct {
+			size  uint
+			final bool
+		}{{size + 1, true}, {64, false}} {
+			var h Handle
+			HasherSetup(&h, &p, data, 0, size, true)
+			if !h.Common().compact {
+				t.Fatalf("index %d did not select compact positions", typ)
+			}
+			compact := h
+			HasherReset(h)
+			HasherSetup(&h, &p, data, 0, next.size, next.final)
+			if h == compact || h.Common().compact {
+				t.Fatalf("index %d kept compact positions for size %d final=%v", typ, next.size, next.final)
+			}
+			wide := h
+			HasherReset(h)
+			HasherSetup(&h, &p, data, 0, size, true)
+			if h != wide {
+				t.Fatalf("index %d discarded reusable wide storage", typ)
+			}
+		}
+	}
+}
+
 func TestLiteralScanHistory(t *testing.T) {
 	// Each position must enter the index exactly once, even when a scan
 	// hands control back to the parser early. Use small tables to force
