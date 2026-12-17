@@ -194,12 +194,9 @@ func HasherSetup(
 	}
 	layout := uint8(layoutDefault)
 	if adaptive && !bounded {
-		if position == 0 {
-			layout = chooseIndexLayout(data, input_size)
-			if layout == layoutWide && params.Hasher.Type_ != PhraseIndex {
-				layout = layoutDefault
-			}
-		} else if handle != nil && *handle != nil {
+		if position == 0 && preferFastIndex(data, input_size) {
+			layout = layoutFast
+		} else if position != 0 && handle != nil && *handle != nil {
 			// Keep the layout chosen from the first block for this stream.
 			layout = (*handle).Common().layout
 		}
