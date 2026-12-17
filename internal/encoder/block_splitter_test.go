@@ -1,0 +1,57 @@
+package encoder
+
+import (
+	"testing"
+
+	"github.com/nijaru/brotli/internal/common"
+)
+
+func mixedSplitInput() ([]Command, []byte) {
+	cmds := make([]Command, 16384)
+	data := make([]byte, 1<<16)
+	for i := range cmds {
+		group := (i / 128) % 4
+		data[4*i] = byte(group*64 + i%11)
+		cmds[i] = Command{Insert_len_: 1, Copy_len_: 3, Cmd_prefix_: uint16(128 + group*100 + i%7), Dist_prefix_: uint16(group*12 + i%5)}
+	}
+	return cmds, data
+}
+
+func TestMixedBlockSplit(t *testing.T) {
+	cmds, data := mixedSplitInput()
+	mb := new(MetaBlockSplit)
+	for _, n := range []int{16384, 19, 16384} {
+		SplitBlock(cmds[:n], data, 0, uint(len(data)-1), &common.EncoderParams{Quality: 11}, mb)
+		for _, s := range []*BlockSplit{&mb.Literal_split, &mb.Command_split, &mb.Distance_split} {
+			if s.Num_blocks != uint((n+127)/128) || s.Num_types != min(4, s.Num_blocks) {
+				t.Fatalf("size %d: got %d blocks and %d types", n, s.Num_blocks, s.Num_types)
+			}
+			for i := range s.Num_blocks {
+				if s.Types[i] != byte(i%4) || s.Lengths[i] != uint32(min(n, 128)) {
+					t.Fatalf("block %d: type %d length %d", i, s.Types[i], s.Lengths[i])
+				}
+			}
+			InitBlockSplit(s)
+		}
+	}
+}
+
+func TestSplitWorkspaceTrim(t *testing.T) {
+	w := splitWorkspace{switches: make([]byte, 2<<20+1)}
+	w.trim()
+	if w.switches != nil {
+		t.Fatal("oversized traceback retained")
+	}
+}
+
+func BenchmarkMixedBlockSplit(b *testing.B) {
+	cmds, data := mixedSplitInput()
+	mb := new(MetaBlockSplit)
+	b.ReportAllocs()
+	for b.Loop() {
+		InitBlockSplit(&mb.Literal_split)
+		InitBlockSplit(&mb.Command_split)
+		InitBlockSplit(&mb.Distance_split)
+		SplitBlock(cmds, data, 0, uint(len(data)-1), &common.EncoderParams{Quality: 11}, mb)
+	}
+}

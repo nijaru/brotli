@@ -40,9 +40,7 @@ type MetaBlockSplit struct {
 	New_index_buf                   []uint32
 	Literal_histograms_reindex_buf  []common.HistogramLiteral
 	Distance_histograms_reindex_buf []common.HistogramDistance
-	Literals_buf                    []byte
-	Insert_and_copy_codes_buf       []uint16
-	Distance_prefixes_buf           []uint16
+	split                           splitWorkspace
 }
 
 var metaBlockPool sync.Pool
@@ -68,6 +66,7 @@ func GetMetaBlockSplit() *MetaBlockSplit {
 }
 
 func FreeMetaBlockSplit(mb *MetaBlockSplit) {
+	mb.split.trim()
 	metaBlockPool.Put(mb)
 }
 

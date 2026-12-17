@@ -21,22 +21,6 @@ type BlockSplit struct {
 	Lengths_alloc_size uint
 }
 
-const (
-	kMaxLiteralHistograms        uint    = 100
-	kMaxCommandHistograms        uint    = 50
-	kLiteralBlockSwitchCost      float64 = 28.1
-	kCommandBlockSwitchCost      float64 = 13.5
-	kDistanceBlockSwitchCost     float64 = 14.6
-	kLiteralStrideLength         uint    = 70
-	kCommandStrideLength         uint    = 40
-	kSymbolsPerLiteralHistogram  uint    = 544
-	kSymbolsPerCommandHistogram  uint    = 530
-	kSymbolsPerDistanceHistogram uint    = 544
-	kMinLengthForBlockSplitting  uint    = 128
-	kIterMulForRefining          uint    = 2
-	kMinItersForRefining         uint    = 100
-)
-
 func countLiterals(cmds []Command) uint {
 	var total_length uint = 0
 	/* Count how many we have. */
@@ -106,83 +90,27 @@ func SplitBlock(
 	params *common.EncoderParams,
 	mb *MetaBlockSplit,
 ) {
-	literal_split := &mb.Literal_split
-	insert_and_copy_split := &mb.Command_split
-	dist_split := &mb.Distance_split
-
-	{
-		var literals_count uint = countLiterals(cmds)
-		if cap(mb.Literals_buf) < int(literals_count) {
-			mb.Literals_buf = make([]byte, literals_count)
-		}
-		var literals []byte = mb.Literals_buf[:literals_count]
-
-		/* Create a continuous array of literals. */
-		copyLiteralsToByteArray(cmds, data, pos, mask, literals)
-
-		/* Create the block split on the array of literals.
-		   Literal histograms have alphabet size 256. */
-		splitByteVectorLiteral(
-			literals,
-			literals_count,
-			kSymbolsPerLiteralHistogram,
-			kMaxLiteralHistograms,
-			kLiteralStrideLength,
-			kLiteralBlockSwitchCost,
-			params,
-			literal_split,
-		)
+	w := &mb.split
+	literals := scratch(&w.literals, int(countLiterals(cmds)))
+	copyLiteralsToByteArray(cmds, data, pos, mask, literals)
+	iterations := 3
+	if params.Quality >= common.HqZopflificationQuality {
+		iterations = 10
 	}
-	{
-		cmd_count := len(cmds)
-		if cap(mb.Insert_and_copy_codes_buf) < cmd_count {
-			mb.Insert_and_copy_codes_buf = make([]uint16, cmd_count)
-		}
-		var insert_and_copy_codes []uint16 = mb.Insert_and_copy_codes_buf[:cmd_count]
-		/* Compute prefix codes for commands. */
+	splitSymbols(w, literals, iterations, &mb.Literal_split, literalModel, &w.literalHist)
 
-		for i := range cmds {
-			insert_and_copy_codes[i] = cmds[i].Cmd_prefix_
-		}
-
-		/* Create the block split on the array of command prefixes. */
-		splitByteVectorCommand(
-			insert_and_copy_codes,
-			kSymbolsPerCommandHistogram,
-			kMaxCommandHistograms,
-			kCommandStrideLength,
-			kCommandBlockSwitchCost,
-			params,
-			insert_and_copy_split,
-		)
+	// Commands and distances never need to be materialized together.
+	codes := scratch(&w.codes, len(cmds))
+	for i := range cmds {
+		codes[i] = cmds[i].Cmd_prefix_
 	}
-	{
-		cmd_count := len(cmds)
-		if cap(mb.Distance_prefixes_buf) < cmd_count {
-			mb.Distance_prefixes_buf = make([]uint16, cmd_count)
+	splitSymbols(w, codes, iterations, &mb.Command_split, commandModel, &w.commandHist)
+	codes = codes[:0]
+	for i := range cmds {
+		cmd := &cmds[i]
+		if CommandCopyLen(cmd) != 0 && cmd.Cmd_prefix_ >= 128 {
+			codes = append(codes, cmd.Dist_prefix_&0x3ff)
 		}
-		var distance_prefixes []uint16 = mb.Distance_prefixes_buf[:cmd_count]
-		var j uint = 0
-		/* Create a continuous array of distance prefixes. */
-
-		for i := range cmds {
-			var cmd *Command = &cmds[i]
-			if CommandCopyLen(cmd) != 0 && cmd.Cmd_prefix_ >= 128 {
-				distance_prefixes[j] = cmd.Dist_prefix_ & 0x3FF
-				j++
-			}
-		}
-
-		/* Create the block split on the array of distance prefixes. */
-		splitByteVectorDistance(
-			distance_prefixes,
-			j,
-			kSymbolsPerDistanceHistogram,
-			kMaxCommandHistograms,
-			kCommandStrideLength,
-			kDistanceBlockSwitchCost,
-			params,
-			dist_split,
-		)
 	}
+	splitSymbols(w, codes, iterations, &mb.Distance_split, distanceModel, &w.distanceHist)
 }
