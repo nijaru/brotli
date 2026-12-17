@@ -27,27 +27,27 @@ func adaptiveSample(highEntropy bool, size int) []byte {
 	return data
 }
 
-func TestPreferFastPhrase(t *testing.T) {
+func TestIndexLayout(t *testing.T) {
 	const size = 96 << 10
 	for _, tc := range []struct {
 		name string
 		data []byte
-		want bool
+		want uint8
 	}{
-		{"text", adaptiveSample(false, size), false},
-		{"structured-random", adaptiveSample(true, size), true},
+		{"text", adaptiveSample(false, size), layoutWide},
+		{"structured-random", adaptiveSample(true, size), layoutFast},
 		{"uniform-random", func() []byte {
 			data := make([]byte, size)
 			rand.New(rand.NewSource(11)).Read(data)
 			return data
-		}(), false},
+		}(), layoutDefault},
 		{"mixed", func() []byte {
 			data := adaptiveSample(false, size)
 			copy(data[size/2:], adaptiveSample(true, size/2))
 			return data
-		}(), false},
+		}(), layoutWide},
 	} {
-		if got := preferFastIndex(tc.data, uint(len(tc.data))); got != tc.want {
+		if got := chooseIndexLayout(tc.data, uint(len(tc.data))); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -71,8 +71,11 @@ func TestAdaptiveLayoutReuse(t *testing.T) {
 	}
 	HasherReset(h)
 	HasherSetup(&h, &p, normal, 0, size, true)
-	if h.Common().layout != layoutDefault {
-		t.Fatal("text input did not restore default layout")
+	if h.Common().layout != layoutWide {
+		t.Fatal("text input did not select wide layout")
+	}
+	if shot, ok := h.(*phraseIndex[uint32, [16]uint32]); !ok || shot.shift != 16 {
+		t.Fatalf("unexpected wide phrase layout %T", h)
 	}
 	HasherReset(h)
 	HasherSetup(&h, &p, fast, 0, size, true)
@@ -82,7 +85,7 @@ func TestAdaptiveLayoutReuse(t *testing.T) {
 
 	// A multi-block stream keeps the first block's choice even if later
 	// blocks look different, and releases it on the next stream.
-	const block = 64 << 10
+	const block = 65 << 10
 	var blocks Handle
 	HasherSetup(&blocks, &p, fast[:block], 0, block, false)
 	if blocks.Common().layout != layoutFast {
@@ -95,8 +98,8 @@ func TestAdaptiveLayoutReuse(t *testing.T) {
 	}
 	HasherReset(blocks)
 	HasherSetup(&blocks, &p, normal[:block], 0, block, true)
-	if blocks.Common().layout != layoutDefault {
-		t.Fatal("new stream kept previous adaptive layout")
+	if blocks.Common().layout != layoutWide {
+		t.Fatal("new stream did not select wide layout")
 	}
 }
 
@@ -149,8 +152,8 @@ func TestAdaptiveQ5Layout(t *testing.T) {
 	}
 	HasherReset(h)
 	HasherSetup(&h, &p, normal, 0, size, true)
-	if h.Common().layout != layoutDefault {
-		t.Fatal("normal Q5 input did not restore default layout")
+	if h.Common().layout != layoutWide {
+		t.Fatal("normal Q5 input did not select wide layout")
 	}
 	if _, ok := h.(*phraseIndex[uint32, [8]uint32]); !ok {
 		t.Fatalf("unexpected Q5 default layout %T", h)
