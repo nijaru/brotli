@@ -85,7 +85,7 @@ func BenchmarkFrontier(b *testing.B) {
 // for both readers. The block case measures the separate slice API.
 func BenchmarkDecodeFrontier(b *testing.B) {
 	inputs := frontierInputs(b)
-	for _, name := range []string{"text", "logs", "random", "runs", "large"} {
+	for _, name := range []string{"text", "logs", "records", "random", "runs", "large"} {
 		src := inputs[name]
 		for _, q := range []int{1, 6, 11} {
 			b.Run(fmt.Sprintf("%s/Q%d", name, q), func(b *testing.B) {

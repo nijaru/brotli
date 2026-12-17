@@ -1698,6 +1698,14 @@ func checkInputAmountMaybeSafe(safe int, br *common.BitReader, num uint) bool {
 	return br.CheckInputAmount(num)
 }
 
+func (s *Reader) literalTable(p1, p2 byte) []common.HuffmanCode {
+	if s.trivialLiteralContext != 0 {
+		return s.literalHtree
+	}
+	ctx := common.GetContext(p1, p2, s.contextLookup)
+	return s.literalHGroup.HTrees[s.contextMapSlice[ctx]]
+}
+
 func processCommandsInternal(safe int, s *Reader) int {
 	var pos int = s.pos
 	var i int = s.loopCounter
@@ -1791,6 +1799,28 @@ CommandInner:
 				p1 = ringbuffer[0]
 			}
 		}
+		// One refill exposes at least 32 bits, enough for two 15-bit
+		// literals. Stop at block and output boundaries; the scalar loop
+		// handles odd tails, table switches and partial input.
+		if safe == 0 && i >= 2 {
+			end := pos + min(i, int(s.blockLength[0]), rSize-pos)
+			start := pos
+			for pos+1 < end && br.CheckInputAmount(28) {
+				bits := br.Get16BitsUnmasked()
+				v1, n1 := lookupSymbol(bits, s.literalTable(p1, p2))
+				v2, n2 := lookupSymbol(bits>>n1, s.literalTable(byte(v1), p1))
+				br.DropBits(n1 + n2)
+				p2, p1 = byte(v1), byte(v2)
+				ringbuffer[pos], ringbuffer[pos+1] = p2, p1
+				pos += 2
+			}
+			i -= pos - start
+			s.blockLength[0] -= uint32(pos - start)
+			if pos == rSize {
+				s.state = stateCommandInnerWrite
+				goto saveStateAndReturn
+			}
+		}
 		for i > 0 {
 			if !checkInputAmountMaybeSafe(safe, br, 28) {
 				s.state = stateCommandInner
@@ -1805,11 +1835,7 @@ CommandInner:
 				}
 				goto CommandInner
 			}
-			table := s.literalHtree
-			if s.trivialLiteralContext == 0 {
-				ctx := common.GetContext(p1, p2, s.contextLookup)
-				table = s.literalHGroup.HTrees[s.contextMapSlice[ctx]]
-			}
+			table := s.literalTable(p1, p2)
 			if safe == 0 {
 				value, n := lookupSymbol(br.Get16BitsUnmasked(), table)
 				br.DropBits(n)

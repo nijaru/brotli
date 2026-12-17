@@ -1,6 +1,7 @@
 package decoder
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/nijaru/brotli/internal/common"
@@ -29,6 +30,41 @@ func TestCommandExtraBits(t *testing.T) {
 			}
 			if got != want || copyLen != s.copyLength || fast.BytePos*8+uint(fast.BitPos) != slow.BytePos*8+uint(slow.BitPos) {
 				t.Fatalf("command %d at %d: fast and safe length decoding differ", code, pos)
+			}
+		}
+	}
+}
+
+func TestLiteralPairs(t *testing.T) {
+	// All ones select a 15-bit symbol through the secondary table.
+	// Two lookups must fit even at the last bit position before refill.
+	table := make([]common.HuffmanCode, 384)
+	table[255] = common.HuffmanCode{Bits: 15, Value: 1}
+	table[383] = common.HuffmanCode{Bits: 7, Value: 'x'}
+	input := bytes.Repeat([]byte{0xff}, 64)
+	for _, start := range []uint32{0, 1, 30, 31, 32, 63, 64} {
+		for n := 2; n <= 7; n++ {
+			for _, size := range []int{n, n + 1} {
+				var s Reader
+				s.br = common.BitReader{Val: ^uint64(0), BitPos: start, Input: input, InputLen: uint(len(input))}
+				s.state = stateCommandInner
+				s.loopCounter = n
+				s.blockLength[0] = uint32(n)
+				s.trivialLiteralContext = 1
+				s.literalHtree = table
+				s.ringbuffer = make([]byte, size)
+				s.ringbufferSize = size
+				if result := processCommands(&s); result != decoderSuccess {
+					t.Fatalf("result %d", result)
+				}
+				want := stateMetablockDone
+				if size == n {
+					want = stateCommandInnerWrite
+				}
+				consumed := s.br.BytePos*8 + uint(s.br.BitPos) - uint(start)
+				if s.state != want || s.pos != n || s.loopCounter != 0 || s.blockLength[0] != 0 || consumed != uint(n*15) || !bytes.Equal(s.ringbuffer[:n], bytes.Repeat([]byte{'x'}, n)) {
+					t.Fatalf("start %d, %d literals, %d bytes: state=%d pos=%d bits=%d", start, n, size, s.state, s.pos, consumed)
+				}
 			}
 		}
 	}
