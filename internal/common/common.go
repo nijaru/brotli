@@ -185,22 +185,6 @@ func ComputeRbBits(params *EncoderParams) int {
 
 const HqZopflificationQuality = 10
 
-func EnsureCapacity[T any](s *[]T, offset *uint, capacity uint) {
-	if *offset+capacity > uint(cap(*s)) {
-		var new_size uint = uint(cap(*s))
-		if new_size == 0 {
-			new_size = capacity
-		} else {
-			for new_size < *offset+capacity {
-				new_size *= 2
-			}
-		}
-		new_s := make([]T, new_size)
-		copy(new_s, *s)
-		*s = new_s
-	}
-}
-
 func PrefixEncodeCopyDistance(
 	distance_code uint,
 	num_direct_distance_codes uint,

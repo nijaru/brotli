@@ -42,6 +42,20 @@ func BitsEntropy(counts []uint32) float64 {
 	return max(cost, float64(total))
 }
 
+// MergedBitsEntropy scores a candidate without copying either histogram.
+// The distance splitter prices only a prefix of the distance alphabet.
+func MergedBitsEntropy(a, b []uint32) float64 {
+	b = b[:len(a)]
+	var total uint
+	var cost float64
+	for i, x := range a {
+		n := uint(x + b[i])
+		total += n
+		cost -= xlogx(n)
+	}
+	return max(cost+xlogx(total), float64(total))
+}
+
 var emptyCounts [NumDistanceSymbols]uint32
 
 func PopulationCost(counts []uint32, total uint) float64 {

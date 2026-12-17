@@ -13,12 +13,10 @@ import (
 /* Block split point selection utilities. */
 
 type BlockSplit struct {
-	Num_types          uint
-	Num_blocks         uint
-	Types              []byte
-	Lengths            []uint32
-	Types_alloc_size   uint
-	Lengths_alloc_size uint
+	Num_types  uint
+	Num_blocks uint
+	Types      []byte
+	Lengths    []uint32
 }
 
 func countLiterals(cmds []Command) uint {
@@ -78,8 +76,6 @@ func InitBlockSplit(self *BlockSplit) {
 	self.Num_blocks = 0
 	self.Types = self.Types[:0]
 	self.Lengths = self.Lengths[:0]
-	self.Types_alloc_size = 0
-	self.Lengths_alloc_size = 0
 }
 
 func SplitBlock(

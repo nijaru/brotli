@@ -45,24 +45,6 @@ func HistogramAddVectorLiteral(self *HistogramLiteral, p []byte, n uint) {
 	}
 }
 
-func HistogramAddHistogramLiteral(self *HistogramLiteral, v *HistogramLiteral) {
-	self.Total_count_ += v.Total_count_
-	for i := 0; i < NumLiteralSymbols; i += 8 {
-		self.Data_[i+0] += v.Data_[i+0]
-		self.Data_[i+1] += v.Data_[i+1]
-		self.Data_[i+2] += v.Data_[i+2]
-		self.Data_[i+3] += v.Data_[i+3]
-		self.Data_[i+4] += v.Data_[i+4]
-		self.Data_[i+5] += v.Data_[i+5]
-		self.Data_[i+6] += v.Data_[i+6]
-		self.Data_[i+7] += v.Data_[i+7]
-	}
-}
-
-func HistogramDataSizeLiteral() uint {
-	return NumLiteralSymbols
-}
-
 type HistogramCommand struct {
 	Data_        [NumCommandSymbols]uint32
 	Total_count_ uint
@@ -87,20 +69,6 @@ func HistogramAddCommand(self *HistogramCommand, val uint) {
 	self.Total_count_++
 }
 
-func HistogramAddHistogramCommand(self *HistogramCommand, v *HistogramCommand) {
-	self.Total_count_ += v.Total_count_
-	for i := 0; i < NumCommandSymbols; i += 8 {
-		self.Data_[i+0] += v.Data_[i+0]
-		self.Data_[i+1] += v.Data_[i+1]
-		self.Data_[i+2] += v.Data_[i+2]
-		self.Data_[i+3] += v.Data_[i+3]
-		self.Data_[i+4] += v.Data_[i+4]
-		self.Data_[i+5] += v.Data_[i+5]
-		self.Data_[i+6] += v.Data_[i+6]
-		self.Data_[i+7] += v.Data_[i+7]
-	}
-}
-
 func HistogramAddVectorCommand(self *HistogramCommand, p []uint16, n uint) {
 	self.Total_count_ += n
 	if uint(len(p)) < n {
@@ -109,10 +77,6 @@ func HistogramAddVectorCommand(self *HistogramCommand, p []uint16, n uint) {
 	for i := uint(0); i < n; i++ {
 		self.Data_[p[i]]++
 	}
-}
-
-func HistogramDataSizeCommand() uint {
-	return NumCommandSymbols
 }
 
 type HistogramDistance struct {
@@ -139,20 +103,6 @@ func HistogramAddDistance(self *HistogramDistance, val uint) {
 	self.Total_count_++
 }
 
-func HistogramAddHistogramDistance(self *HistogramDistance, v *HistogramDistance) {
-	self.Total_count_ += v.Total_count_
-	for i := 0; i < NumDistanceSymbols; i += 8 {
-		self.Data_[i+0] += v.Data_[i+0]
-		self.Data_[i+1] += v.Data_[i+1]
-		self.Data_[i+2] += v.Data_[i+2]
-		self.Data_[i+3] += v.Data_[i+3]
-		self.Data_[i+4] += v.Data_[i+4]
-		self.Data_[i+5] += v.Data_[i+5]
-		self.Data_[i+6] += v.Data_[i+6]
-		self.Data_[i+7] += v.Data_[i+7]
-	}
-}
-
 func HistogramAddVectorDistance(self *HistogramDistance, p []uint16, n uint) {
 	self.Total_count_ += n
 	if uint(len(p)) < n {
@@ -161,8 +111,4 @@ func HistogramAddVectorDistance(self *HistogramDistance, p []uint16, n uint) {
 	for i := uint(0); i < n; i++ {
 		self.Data_[p[i]]++
 	}
-}
-
-func HistogramDataSizeDistance() uint {
-	return NumDistanceSymbols
 }
