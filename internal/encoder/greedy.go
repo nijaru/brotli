@@ -122,16 +122,30 @@ func BuildMetaBlockGreedy(data []byte, pos, mask uint, prev, prev2 byte, lut com
 		c := &commands[i]
 		common.HistogramAddCommand(&cmd.rows[len(cmd.rows)-1], uint(c.Cmd_prefix_))
 		cmd.advance()
-		for j := c.Insert_len_; j != 0; j-- {
-			b := data[pos&mask]
-			pos++
-			index := len(lit.rows) - lit.contexts
-			if contexts > 1 {
-				index += int(mapping[common.GetContext(prev, prev2, lut)])
+		if contexts == 1 {
+			// With one context the active row is fixed until the next
+			// sample boundary; add literals in whole segments.
+			for remaining := c.Insert_len_; remaining != 0; {
+				count := min(uint(remaining), lit.target-lit.size)
+				row := &lit.rows[len(lit.rows)-1]
+				for end := pos + count; pos < end; pos++ {
+					common.HistogramAddLiteral(row, uint(data[pos&mask]))
+				}
+				remaining -= uint32(count)
+				lit.size += count
+				if lit.size == lit.target {
+					lit.commit(false)
+				}
 			}
-			common.HistogramAddLiteral(&lit.rows[index], uint(b))
-			lit.advance()
-			prev2, prev = prev, b
+		} else {
+			for j := c.Insert_len_; j != 0; j-- {
+				b := data[pos&mask]
+				pos++
+				index := len(lit.rows) - lit.contexts + int(mapping[common.GetContext(prev, prev2, lut)])
+				common.HistogramAddLiteral(&lit.rows[index], uint(b))
+				lit.advance()
+				prev2, prev = prev, b
+			}
 		}
 		if n := CommandCopyLen(c); n != 0 {
 			pos += uint(n)
