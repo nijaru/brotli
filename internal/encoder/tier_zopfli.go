@@ -10,12 +10,14 @@ type zopfliNode struct {
 	length              uint32
 	distance            uint32
 	dcode_insert_length uint32
-	u                   struct {
-		cost     float32
-		next     uint32
-		shortcut uint32
-	}
+	// Each position progresses once through three phases. Future nodes
+	// hold float32 cost bits, settled nodes link to the previous distance
+	// update, and traceback replaces those links with command lengths.
+	// Keeping these mutually exclusive values in one word makes a node 16 B.
+	state uint32
 }
+
+func (n *zopfliNode) cost() float32 { return math.Float32frombits(n.state) }
 
 const maxEffectiveDistanceAlphabetSize = 544
 
@@ -59,13 +61,8 @@ func shortMatches(out *[common.NumDistanceShortCodes]shortMatch, cache [4]int, d
 }
 
 func initZopfliNodes(array []zopfliNode, length uint) {
-	var stub zopfliNode
-	var i uint
-	stub.length = 1
-	stub.distance = 0
-	stub.dcode_insert_length = 0
-	stub.u.cost = kInfinity
-	for i = 0; i < length; i++ {
+	stub := zopfliNode{length: 1, state: math.Float32bits(kInfinity)}
+	for i := range array[:length] {
 		array[i] = stub
 	}
 }
@@ -286,9 +283,8 @@ func zopfliCostModelGetMinCostCmd(self *zopfliCostModel) float32 {
 	return self.min_cost_cmd_
 }
 
-/* REQUIRES: len >= 2, start_pos <= pos */
-/* REQUIRES: cost < kInfinity, nodes[start_pos].cost < kInfinity */
-/* Maintains the "ZopfliNode array invariant". */
+// The command starts at start_pos, inserts up to pos, then copies at
+// least two bytes. Only the future destination still holds a cost.
 func updateZopfliNode(
 	nodes []zopfliNode,
 	pos uint,
@@ -303,7 +299,7 @@ func updateZopfliNode(
 	next.length = uint32(len | (len+9-len_code)<<25)
 	next.distance = uint32(dist)
 	next.dcode_insert_length = uint32(short_code<<27 | (pos - start_pos))
-	next.u.cost = cost
+	next.state = math.Float32bits(cost)
 }
 
 type posData struct {
@@ -366,7 +362,7 @@ func computeMinimumCopyLength(
 	/* Compute the minimum possible cost of reaching any future position. */
 
 	var next_len_offset uint = 10
-	for pos+len <= num_bytes && nodes[pos+len].u.cost <= min_cost {
+	for pos+len <= num_bytes && nodes[pos+len].cost() <= min_cost {
 		/* We already reached (pos + len) with no more cost than the minimum
 		   possible cost of reaching anything from this pos, so there is no point in
 		   looking for lengths <= len. */
@@ -385,46 +381,30 @@ func computeMinimumCopyLength(
 	return uint(len)
 }
 
-/*
-REQUIRES: nodes[pos].cost < kInfinity
-
-	REQUIRES: nodes[0..pos] satisfies that "ZopfliNode array invariant".
-*/
+// Link to the last command that changed the distance cache. All earlier
+// positions have already been settled, so their links are available.
 func computeDistanceShortcut(
 	block_start uint,
 	pos uint,
 	max_backward_limit uint,
-	gap uint,
 	nodes []zopfliNode,
 ) uint32 {
 	var clen uint = uint(zopfliNodeCopyLength(&nodes[pos]))
 	var ilen uint = uint(nodes[pos].dcode_insert_length & 0x7FFFFFF)
 	var dist uint = uint(zopfliNodeCopyDistance(&nodes[pos]))
 
-	/* Since |block_start + pos| is the end position of the command, the copy part
-	   starts from |block_start + pos - clen|. Distances that are greater than
-	   this or greater than |max_backward_limit| + |gap| are static dictionary
-	   references, and do not update the last distances.
-	   Also distance code 0 (last distance) does not update the last distances. */
+	// Dictionary references and implicit last-distance copies do not
+	// change the cache.
 	if pos == 0 {
 		return 0
-	} else if dist+clen <= block_start+pos+gap && dist <= max_backward_limit+gap && zopfliNodeDistanceCode(&nodes[pos]) > 0 {
+	} else if dist+clen <= block_start+pos && dist <= max_backward_limit && zopfliNodeDistanceCode(&nodes[pos]) > 0 {
 		return uint32(pos)
 	} else {
-		return nodes[pos-clen-ilen].u.shortcut
+		return nodes[pos-clen-ilen].state
 	}
 }
 
-/*
-Fills in dist_cache[0..3] with the last four distances (as defined by
-
-	Section 4. of the Spec) that would be used at (block_start + pos) if we
-	used the shortest path of commands from block_start, computed from
-	nodes[0..pos]. The last four distances at block_start are in
-	starting_dist_cache[0..3].
-	REQUIRES: nodes[pos].cost < kInfinity
-	REQUIRES: nodes[0..pos] satisfies that "ZopfliNode array invariant".
-*/
+// Walk at most four links, then fill from the cache at block start.
 func computeDistanceCache(
 	pos uint,
 	starting_dist_cache []int,
@@ -432,7 +412,7 @@ func computeDistanceCache(
 	dist_cache []int,
 ) {
 	var idx int = 0
-	var p uint = uint(nodes[pos].u.shortcut)
+	var p uint = uint(nodes[pos].state)
 	for idx < 4 && p > 0 {
 		var ilen uint = uint(nodes[p].dcode_insert_length & 0x7FFFFFF)
 		var clen uint = uint(zopfliNodeCopyLength(&nodes[p]))
@@ -441,7 +421,7 @@ func computeDistanceCache(
 		idx++
 
 		/* Because of prerequisite, p >= clen + ilen >= 2. */
-		p = uint(nodes[p-clen-ilen].u.shortcut)
+		p = uint(nodes[p-clen-ilen].state)
 	}
 
 	for ; idx < 4; idx++ {
@@ -450,28 +430,22 @@ func computeDistanceCache(
 	}
 }
 
-/*
-Maintains "ZopfliNode array invariant" and pushes node to the queue, if it
-
-	is eligible.
-*/
+// Settle this position and enqueue it if it beats an all-literal prefix.
 func evaluateNode(
 	block_start uint,
 	pos uint,
 	max_backward_limit uint,
-	gap uint,
 	starting_dist_cache []int,
 	model *zopfliCostModel,
 	queue *startPosQueue,
 	nodes []zopfliNode,
 ) {
-	/* Save cost, because ComputeDistanceCache invalidates it. */
-	var node_cost float32 = nodes[pos].u.cost
-	nodes[pos].u.shortcut = computeDistanceShortcut(
+	// Settling the node replaces its cost with a distance link.
+	var node_cost float32 = nodes[pos].cost()
+	nodes[pos].state = computeDistanceShortcut(
 		block_start,
 		pos,
 		max_backward_limit,
-		gap,
 		nodes,
 	)
 	if node_cost <= zopfliCostModelGetLiteralCosts(model, 0, pos) {
@@ -519,13 +493,11 @@ func updateNodes(
 	var min_len uint
 	var result uint = 0
 	var k uint
-	var gap uint = 0
 
 	evaluateNode(
 		block_start,
 		pos,
 		max_backward_limit,
-		gap,
 		starting_dist_cache,
 		model,
 		queue,
@@ -567,7 +539,7 @@ func updateNodes(
 				// every destination but price the bucket only once.
 				end := min(match.length, uint(GetCopyBase(copycode))+(1<<GetCopyExtra(copycode))-1)
 				for ; next <= end; next++ {
-					if cost < nodes[pos+next].u.cost {
+					if cost < nodes[pos+next].cost() {
 						updateZopfliNode(nodes, pos, start, next, next, match.distance, match.code+1, cost)
 						result = max(result, next)
 					}
@@ -613,7 +585,7 @@ func updateNodes(
 				copyCode := GetCopyLengthCode(encoded)
 				command := explicitCommands[inscode][copyCode]
 				cost := distCost + float32(GetCopyExtra(copyCode)) + zopfliCostModelGetCommandCost(model, command)
-				if cost < nodes[pos+next].u.cost {
+				if cost < nodes[pos+next].cost() {
 					updateZopfliNode(nodes, pos, start, next, encoded, dist, 0, cost)
 					result = max(result, next)
 				}
@@ -630,11 +602,11 @@ func computeShortestPathFromNodes(num_bytes uint, nodes []zopfliNode) uint {
 	for nodes[index].dcode_insert_length&0x7FFFFFF == 0 && nodes[index].length == 1 {
 		index--
 	}
-	nodes[index].u.next = math.MaxUint32
+	nodes[index].state = math.MaxUint32
 	for index != 0 {
 		var len uint = uint(zopfliNodeCommandLength(&nodes[index]))
 		index -= uint(len)
-		nodes[index].u.next = uint32(len)
+		nodes[index].state = uint32(len)
 		num_commands++
 	}
 
@@ -654,15 +626,14 @@ func zopfliCreateCommands(
 ) {
 	var max_backward_limit uint = common.MaxBackwardLimit(params.Lgwin)
 	var pos uint = 0
-	var offset uint32 = nodes[0].u.next
+	var offset uint32 = nodes[0].state
 	var i uint
-	var gap uint = 0
 	for i = 0; offset != math.MaxUint32; i++ {
 		var next *zopfliNode = &nodes[uint32(pos)+offset]
 		var copy_length uint = uint(zopfliNodeCopyLength(next))
 		var insert_length uint = uint(next.dcode_insert_length & 0x7FFFFFF)
 		pos += insert_length
-		offset = next.u.next
+		offset = next.state
 		if i == 0 {
 			insert_length += *last_insert_len
 			*last_insert_len = 0
@@ -670,7 +641,7 @@ func zopfliCreateCommands(
 		var distance uint = uint(zopfliNodeCopyDistance(next))
 		var len_code uint = uint(zopfliNodeLengthCode(next))
 		var max_distance uint = min(block_start+pos, max_backward_limit)
-		var is_dictionary bool = (distance > max_distance+gap)
+		var is_dictionary bool = (distance > max_distance)
 		{
 			var dist_code uint = uint(zopfliNodeDistanceCode(next))
 			*commands = append(
@@ -705,7 +676,6 @@ func zopfliIterate(
 	ringbuffer []byte,
 	ringbuffer_mask uint,
 	params *common.EncoderParams,
-	gap uint,
 	dist_cache []int,
 	model *zopfliCostModel,
 	num_matches []byte,
@@ -717,8 +687,7 @@ func zopfliIterate(
 	var queue startPosQueue
 	var cur_match_pos uint = 0
 	var i uint
-	nodes[0].length = 0
-	nodes[0].u.cost = 0
+	nodes[0] = zopfliNode{}
 	initStartPosQueue(&queue)
 	for i = 0; i+3 < num_bytes; i++ {
 		var skip uint = updateNodes(num_bytes, position, i, ringbuffer, ringbuffer_mask, params, max_backward_limit, dist_cache, matches[cur_match_pos:][:num_matches[i]], model, &queue, nodes)
@@ -738,7 +707,7 @@ func zopfliIterate(
 				if i+3 >= num_bytes {
 					break
 				}
-				evaluateNode(position, i, max_backward_limit, gap, dist_cache, model, &queue, nodes)
+				evaluateNode(position, i, max_backward_limit, dist_cache, model, &queue, nodes)
 				cur_match_pos += uint(num_matches[i])
 				skip--
 			}
@@ -748,24 +717,8 @@ func zopfliIterate(
 	return computeShortestPathFromNodes(num_bytes, nodes)
 }
 
-/*
-Computes the shortest path of commands from position to at most
-
-	position + num_bytes.
-
-	On return, path->size() is the number of commands found and path[i] is the
-	length of the i-th command (copy length plus insert length).
-	Note that the sum of the lengths of all commands can be less than num_bytes.
-
-	On return, the nodes[0..num_bytes] array will have the following
-	"ZopfliNode array invariant":
-	For each i in [1..num_bytes], if nodes[i].cost < kInfinity, then
-	  (1) nodes[i].copy_length() >= 2
-	  (2) nodes[i].command_length() <= i and
-	  (3) nodes[i - nodes[i].command_length()].cost < kInfinity
-
-REQUIRES: nodes != nil and len(nodes) >= num_bytes + 1
-*/
+// Q10 evaluates each match list once. Traceback replaces the distance
+// links on the winning path with forward command lengths.
 func zopfliComputeShortestPath(
 	num_bytes uint,
 	position uint,
@@ -782,7 +735,7 @@ func zopfliComputeShortestPath(
 	var max_zopfli_len uint = maxZopfliLen(params)
 	var model zopfliCostModel
 	var queue startPosQueue
-	var matches [2 * (MaxNumMatchesH10 + 64)]BackwardMatch
+	var matches [MaxNumMatchesH10]BackwardMatch
 	var store_end uint
 	if num_bytes >= handle.StoreLookahead() {
 		store_end = position + num_bytes - handle.StoreLookahead() + 1
@@ -790,10 +743,7 @@ func zopfliComputeShortestPath(
 		store_end = position
 	}
 	var i uint
-	var gap uint = 0
-	var lz_matches_offset uint = 0
-	nodes[0].length = 0
-	nodes[0].u.cost = 0
+	nodes[0] = zopfliNode{}
 	initZopfliCostModel(&model, &params.Dist, num_bytes, literalCosts, costDist)
 	zopfliCostModelSetFromLiteralCosts(&model, position, ringbuffer, ringbuffer_mask)
 	initStartPosQueue(&queue)
@@ -801,19 +751,7 @@ func zopfliComputeShortestPath(
 		var pos uint = position + i
 		var max_distance uint = min(pos, max_backward_limit)
 		var skip uint
-		var num_matches uint
-		num_matches = FindAllMatchesH10(
-			handle,
-			&params.Dictionary,
-			ringbuffer,
-			ringbuffer_mask,
-			pos,
-			num_bytes-i,
-			max_distance,
-			gap,
-			params,
-			matches[lz_matches_offset:],
-		)
+		num_matches := handle.FindMatches(ringbuffer, ringbuffer_mask, pos, num_bytes-i, max_distance, params, matches[:])
 		if num_matches > 0 && BackwardMatchLength(matches[num_matches-1]) > max_zopfli_len {
 			matches[0] = matches[num_matches-1]
 			num_matches = 1
@@ -854,7 +792,6 @@ func zopfliComputeShortestPath(
 					position,
 					i,
 					max_backward_limit,
-					gap,
 					dist_cache,
 					&model,
 					&queue,
@@ -944,7 +881,6 @@ func createHqZopfliBackwardReferences(
 	} else {
 		store_end = position
 	}
-	var gap uint
 	h := handle.(*H10)
 	for i := uint(0); i+handle.HashTypeLength()-1 < num_bytes; i++ {
 		pos := position + i
@@ -957,8 +893,8 @@ func createHqZopfliBackwardReferences(
 			copy(next, matches)
 			matches = next
 		}
-		n := FindAllMatchesH10(h, &params.Dictionary, ringbuffer, ringbuffer_mask,
-			pos, num_bytes-i, min(pos, max_backward_limit), gap, params,
+		n := h.FindMatches(ringbuffer, ringbuffer_mask,
+			pos, num_bytes-i, min(pos, max_backward_limit), params,
 			matches[start:start+MaxNumMatchesH10])
 		matches = matches[:start+int(n)]
 		num_matches[i] = byte(n)
@@ -1004,7 +940,6 @@ func createHqZopfliBackwardReferences(
 			ringbuffer,
 			ringbuffer_mask,
 			params,
-			gap,
 			dist_cache,
 			&model,
 			num_matches,

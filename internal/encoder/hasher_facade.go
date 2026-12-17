@@ -26,5 +26,4 @@ var (
 	InitOrStitchToPreviousBlock = hash.InitOrStitchToPreviousBlock
 	BackwardMatchLength         = hash.BackwardMatchLength
 	BackwardMatchLengthCode     = hash.BackwardMatchLengthCode
-	FindAllMatchesH10           = hash.FindAllMatchesH10
 )

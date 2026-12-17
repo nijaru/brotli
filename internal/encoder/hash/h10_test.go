@@ -6,6 +6,46 @@ import (
 	"github.com/nijaru/brotli/internal/common"
 )
 
+func TestComparePrefix(t *testing.T) {
+	var a, b [144]byte
+	for i := range a {
+		a[i] = byte(i)
+		b[i] = a[i]
+	}
+	for limit := uint(4); limit <= uint(len(a)); limit++ {
+		for mismatch := uint(0); mismatch <= limit; mismatch++ {
+			if mismatch < limit {
+				b[mismatch]++
+			}
+			for _, prefix := range []uint{0, mismatch / 2, mismatch} {
+				n, greater := comparePrefix(b[:limit], a[:limit], prefix, limit)
+				if n != mismatch || greater != (mismatch < limit) {
+					t.Fatalf("limit %d, prefix %d, mismatch %d: got %d, %t", limit, prefix, mismatch, n, greater)
+				}
+			}
+			if mismatch < limit {
+				b[mismatch]--
+			}
+		}
+	}
+}
+
+func TestH10ShortJoins(t *testing.T) {
+	var h H10
+	h.Initialize(&common.EncoderParams{Lgwin: 10, Size_hint: 384})
+	h.Prepare(false, 0, nil)
+	data := pseudoRandom(1024)
+	copy(data[256:384], data[:128])
+	for pos := range uint(128) {
+		h.StitchToPreviousBlock(1, pos, data, 1023)
+	}
+	var matches [MaxNumMatchesH10]BackwardMatch
+	n, best := h.search(data, 1023, 256, 128, 256, matches[:])
+	if n != 1 || best != 128 || matches[0].Distance != 256 {
+		t.Fatalf("missing prefix across short joins: n=%d best=%d match=%+v", n, best, matches[0])
+	}
+}
+
 func TestH10ForestGrowth(t *testing.T) {
 	var h H10
 	h.Initialize(&common.EncoderParams{Lgwin: 30, Size_hint: 512})

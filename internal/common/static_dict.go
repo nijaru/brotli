@@ -76,17 +76,12 @@ func isMatch(d *Dictionary, w DictWord, data []byte, max_length uint) bool {
 }
 
 func FindAllStaticDictionaryMatches(
-	dict *EncoderParams,
+	d *EncoderDictionary,
 	data []byte,
 	min_length uint,
 	max_length uint,
 	matches []uint32,
 ) bool {
-	// Note: The original signature was (dict *encoderDictionary, ...)
-	// But encoderDictionary is now in EncoderDictionary.
-	// We need to fix this once we have EncoderDictionary fully defined.
-	// For now, let's assume we pass the Dictionary from common.
-	d := dict.Dictionary
 	var has_found_match bool = false
 	var s []byte
 	{
