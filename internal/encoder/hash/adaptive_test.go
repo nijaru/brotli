@@ -47,7 +47,7 @@ func TestPreferFastPhrase(t *testing.T) {
 			return data
 		}(), false},
 	} {
-		if got := preferFastPhrase(tc.data, uint(len(tc.data))); got != tc.want {
+		if got := preferFastIndex(tc.data, uint(len(tc.data))); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -60,7 +60,7 @@ func TestAdaptiveLayoutReuse(t *testing.T) {
 	p := common.EncoderParams{Hasher: common.HasherParams{Type_: PhraseIndex, Block_bits: 4, Num_last_distances_to_check: 4}}
 	var h Handle
 	HasherSetup(&h, &p, fast, 0, size, true)
-	if h.Common().layout != layoutPhraseFast {
+	if h.Common().layout != layoutFast {
 		t.Fatal("high-entropy input did not select fast phrase layout")
 	}
 	first := h
@@ -76,7 +76,7 @@ func TestAdaptiveLayoutReuse(t *testing.T) {
 	}
 	HasherReset(h)
 	HasherSetup(&h, &p, fast, 0, size, true)
-	if h.Common().layout != layoutPhraseFast {
+	if h.Common().layout != layoutFast {
 		t.Fatal("fast layout did not return for high-entropy input")
 	}
 
@@ -85,17 +85,51 @@ func TestAdaptiveLayoutReuse(t *testing.T) {
 	const block = 64 << 10
 	var blocks Handle
 	HasherSetup(&blocks, &p, fast[:block], 0, block, false)
-	if blocks.Common().layout != layoutPhraseFast {
+	if blocks.Common().layout != layoutFast {
 		t.Fatal("first block did not select fast layout")
 	}
 	HasherReset(blocks)
 	HasherSetup(&blocks, &p, normal[:block], block, block, true)
-	if blocks.Common().layout != layoutPhraseFast {
+	if blocks.Common().layout != layoutFast {
 		t.Fatal("multi-block stream changed layout")
 	}
 	HasherReset(blocks)
 	HasherSetup(&blocks, &p, normal[:block], 0, block, true)
 	if blocks.Common().layout != layoutDefault {
 		t.Fatal("new stream kept previous adaptive layout")
+	}
+}
+
+func TestAdaptiveDualLayoutReuse(t *testing.T) {
+	const size = 96 << 10
+	fast := adaptiveSample(true, size)
+	normal := adaptiveSample(false, size)
+	p := common.EncoderParams{Hasher: common.HasherParams{Type_: DualIndex, Block_bits: 3, Bucket_bits: 15, Num_last_distances_to_check: 4}}
+	var h Handle
+	HasherSetup(&h, &p, fast, 0, size, true)
+	if h.Common().layout != layoutFast {
+		t.Fatal("high-entropy input did not select fast dual layout")
+	}
+	if _, ok := h.(*dualIndex[uint32, [4]uint32, [4]uint32]); !ok {
+		t.Fatalf("unexpected fast dual matcher %T", h)
+	}
+	HasherReset(h)
+	HasherSetup(&h, &p, normal, 0, size, true)
+	if h.Common().layout != layoutDefault {
+		t.Fatal("text input did not restore default dual layout")
+	}
+	if _, ok := h.(*dualIndex[uint32, [8]uint32, [8]uint32]); !ok {
+		t.Fatalf("unexpected default dual matcher %T", h)
+	}
+	HasherReset(h)
+	HasherSetup(&h, &p, fast[:64<<10], 0, 64<<10, false)
+	if h.Common().layout != layoutFast {
+		t.Fatal("first block did not select fast dual layout")
+	}
+	saved := h
+	HasherReset(h)
+	HasherSetup(&h, &p, normal[:64<<10], 64<<10, 64<<10, true)
+	if h != saved || h.Common().layout != layoutFast {
+		t.Fatal("multi-block dual stream changed layout")
 	}
 }

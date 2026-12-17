@@ -3,16 +3,16 @@ package hash
 import "math/bits"
 
 const (
-	layoutDefault    = 0
-	layoutPhraseFast = 1
+	layoutDefault = 0
+	layoutFast    = 1
 )
 
-// preferFastPhrase samples four 1 KiB chunks spread across the first
+// preferFastIndex samples four 1 KiB chunks spread across the first
 // input block. Text, source and structured records stay below the
 // threshold; machine code and high-entropy payloads benefit from a
 // larger key space. Exclude near-uniform data, where a bigger table
 // only increases initialization cost.
-func preferFastPhrase(data []byte, size uint) bool {
+func preferFastIndex(data []byte, size uint) bool {
 	const (
 		chunk      = 1024
 		chunks     = 4

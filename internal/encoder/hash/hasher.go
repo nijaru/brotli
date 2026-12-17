@@ -185,10 +185,17 @@ func HasherSetup(
 	// Phrase keys need five bytes of lookahead, so even position+1 fits
 	// in uint16. Reuse a wider index across resets, but never the reverse.
 	bounded := oneShot && input_size <= 1<<16
+	adaptive := false
+	switch params.Hasher.Type_ {
+	case PhraseIndex:
+		adaptive = params.Hasher.Block_bits == 4
+	case DualIndex:
+		adaptive = params.Hasher.Block_bits >= 3 && params.Hasher.Block_bits <= 5
+	}
 	layout := uint8(layoutDefault)
-	if params.Hasher.Type_ == PhraseIndex && params.Hasher.Block_bits == 4 && !bounded {
-		if position == 0 && preferFastPhrase(data, input_size) {
-			layout = layoutPhraseFast
+	if adaptive && !bounded {
+		if position == 0 && preferFastIndex(data, input_size) {
+			layout = layoutFast
 		} else if position != 0 && handle != nil && *handle != nil {
 			// Keep the layout chosen from the first block for this stream.
 			layout = (*handle).Common().layout
@@ -197,10 +204,10 @@ func HasherSetup(
 	h := *handle
 	if h == nil || h.Common().params != params.Hasher || (h.Common().compact && !bounded) || h.Common().layout != layout {
 		p := params.Hasher
-		if layout == layoutPhraseFast {
-			// More five-byte keys and shorter rows trade a small amount of
-			// density on high-entropy data for substantially fewer probes.
-			p.Block_bits = 3
+		if layout == layoutFast {
+			// More keys and shorter rows trade a small amount of density on
+			// high-entropy data for substantially fewer probes.
+			p.Block_bits--
 		}
 		if bounded && (p.Type_ == PhraseIndex || p.Type_ == DualIndex) {
 			h = newIndex[uint16](p)
@@ -251,6 +258,8 @@ func newIndex[P position](p common.HasherParams) Handle {
 		}
 	case DualIndex:
 		switch p.Block_bits {
+		case 2:
+			return &dualIndex[P, [4]P, [4]P]{}
 		case 3:
 			return &dualIndex[P, [8]P, [8]P]{}
 		case 4:

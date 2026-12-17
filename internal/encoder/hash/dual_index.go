@@ -24,7 +24,7 @@ type position interface{ uint16 | uint32 }
 // A row is a power-of-two circular queue. Separate counters keep resets
 // proportional to the number of keys rather than to the search depth.
 type positionRow[P position] interface {
-	[8]P | [16]P | [32]P
+	[4]P | [8]P | [16]P | [32]P
 }
 type positionRows[P position, R positionRow[P]] struct {
 	positions []R
@@ -54,9 +54,13 @@ func (*dualIndex[P, N, F]) StoreLookahead() uint             { return 8 }
 func (*dualIndex[P, N, F]) Initialize(*common.EncoderParams) {}
 
 func (h *dualIndex[P, N, F]) Prepare(oneShot bool, size uint, _ []byte) {
-	h.bits = uint(h.params.Bucket_bits)
-	if oneShot && size <= 1<<15 {
-		h.bits = 11
+	if h.layout == layoutFast {
+		h.bits = 16
+	} else {
+		h.bits = uint(h.params.Bucket_bits)
+		if oneShot && size <= 1<<15 {
+			h.bits = 11
+		}
 	}
 	h.near.reset(1 << h.bits)
 	h.far.reset(2 << h.bits)
