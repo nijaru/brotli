@@ -93,14 +93,20 @@ func (h *dualIndex[P, N, F]) ScanLiterals(data []byte, mask, pos, end, window ui
 	for ; pos < end; pos++ {
 		cur := data[pos&mask:]
 		a, b := h.keys(cur)
-		if count := h.near.counts[a]; count != 0 {
-			row := &h.near.positions[a]
+		count := h.near.counts[a]
+		row := &h.near.positions[a]
+		if count != 0 {
 			prev := uint((*row)[(count-1)&uint32(len(*row)-1)])
 			if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
 				break
 			}
 		}
-		h.put(a, b, pos)
+		(*row)[count&uint32(len(*row)-1)] = P(pos)
+		h.near.counts[a] = count + 1
+		fcount := h.far.counts[b]
+		frow := &h.far.positions[b]
+		(*frow)[fcount&uint32(len(*frow)-1)] = P(pos)
+		h.far.counts[b] = fcount + 1
 	}
 	return pos
 }
@@ -108,7 +114,7 @@ func (h *dualIndex[P, N, F]) ScanLiterals(data []byte, mask, pos, end, window ui
 // Sparse search calls Store on isolated positions in literal runs.
 // Keep those inexpensive probes out of the longer-context index.
 func (h *dualIndex[P, N, F]) Store(data []byte, mask, pos uint) {
-	a, _ := h.keys(data[pos&mask:])
+	a := binary.LittleEndian.Uint32(data[pos&mask:]) * KHashMul32 >> (32 - h.bits)
 	h.near.add(a, pos)
 }
 

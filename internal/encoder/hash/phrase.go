@@ -68,7 +68,8 @@ func (h *phraseIndex[P, R]) keys(p []byte) (uint32, uint32) {
 func (h *phraseIndex[P, R]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
 	for ; pos < end; pos++ {
 		cur := data[pos&mask:]
-		a, b := h.keys(cur)
+		prefix := binary.LittleEndian.Uint32(cur) * KHashMul32
+		a := prefix >> (h.shift - 1)
 		if last := h.short[a]; last != 0 {
 			prev := uint(last - 1)
 			if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
@@ -76,6 +77,7 @@ func (h *phraseIndex[P, R]) ScanLiterals(data []byte, mask, pos, end, window uin
 			}
 		}
 		h.short[a] = P(pos + 1)
+		b := (prefix + uint32(cur[4])*0x9e3779b9) >> h.shift
 		h.long.add(b, pos)
 	}
 	return pos
@@ -83,7 +85,7 @@ func (h *phraseIndex[P, R]) ScanLiterals(data []byte, mask, pos, end, window uin
 
 // Sparse probes in literal runs only populate the direct index.
 func (h *phraseIndex[P, R]) Store(data []byte, mask, pos uint) {
-	a, _ := h.keys(data[pos&mask:])
+	a := binary.LittleEndian.Uint32(data[pos&mask:]) * KHashMul32 >> (h.shift - 1)
 	h.short[a] = P(pos + 1)
 }
 
