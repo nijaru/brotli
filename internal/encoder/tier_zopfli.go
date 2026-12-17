@@ -1,6 +1,7 @@
 package encoder
 
 import (
+	"encoding/binary"
 	"math"
 
 	"github.com/nijaru/brotli/internal/common"
@@ -30,19 +31,24 @@ type shortMatch struct {
 }
 
 func shortMatches(out *[common.NumDistanceShortCodes]shortMatch, cache [4]int, data []byte, pos, mask, maxDistance, best, limit uint) int {
-	a, b := cache[0], cache[1]
-	distances := [common.NumDistanceShortCodes]int{
-		a, b, cache[2], cache[3],
-		a - 1, a + 1, a - 2, a + 2, a - 3, a + 3,
-		b - 1, b + 1, b - 2, b + 2, b - 3, b + 3,
-	}
 	cur := pos & mask
+	if best >= limit || cur+best > mask {
+		return 0
+	}
 	n := 0
-	for code, d := range distances {
-		if best >= limit || cur+best > mask {
-			break
+	for code := 0; code < common.NumDistanceShortCodes; code++ {
+		base := cache[shortBase[code]]
+		// Each group of six probes covers ±1..3 around a cached distance.
+		// Reject the whole group if no two-byte prefix can match. At a
+		// ring boundary, fall back to individual masked probes.
+		if code == 4 || code == 10 {
+			p := (pos - uint(base) - 3) & mask
+			if p+7 <= mask && p+7 < uint(len(data)) && !nearPair(binary.LittleEndian.Uint64(data[p:]), data[cur], data[cur+1]) {
+				code += 5
+				continue
+			}
 		}
-		distance := uint(d)
+		distance := uint(base + int(shortDelta[code]))
 		if distance-1 >= maxDistance {
 			continue
 		}
@@ -55,9 +61,29 @@ func shortMatches(out *[common.NumDistanceShortCodes]shortMatch, cache [4]int, d
 			out[n] = shortMatch{distance, length, uint(code)}
 			n++
 			best = length
+			if best >= limit || cur+best > mask {
+				break
+			}
 		}
 	}
 	return n
+}
+
+var shortBase = [16]byte{0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1}
+var shortDelta = [16]int8{0, 0, 0, 0, -1, 1, -2, 2, -3, 3, -1, 1, -2, 2, -3, 3}
+
+// nearPair tests the seven overlapping pairs in a little-endian word,
+// excluding the center pair already checked by a direct distance code.
+// Borrow across byte lanes can add false positives, never false negatives.
+func nearPair(word uint64, a, b byte) bool {
+	const ones = 0x0101010101010101
+	const highs = ones * 128
+	x := word ^ uint64(a)*ones
+	y := word ^ uint64(b)*ones
+	first := (x - ones) &^ x & highs
+	second := (y - ones) &^ y & highs
+	const center = 0x80 << (3 * 8)
+	return first&(second>>8)&^center != 0
 }
 
 func initZopfliNodes(array []zopfliNode, length uint) {
