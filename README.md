@@ -111,6 +111,8 @@ not supported.
 
 ## Testing and benchmarks
 
+[Compare fresh encoders](bench/README.md) across this checkout, a previous revision, upstream Go, Google C and Rust.
+
 ```sh
 go test ./...
 go test -race ./...

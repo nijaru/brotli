@@ -1,0 +1,8 @@
+[package]
+name = "brotli-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+brotli = "=9.1.6"
