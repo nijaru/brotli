@@ -58,6 +58,12 @@ func delayPenalty(insert uint) uint {
 	return 1 + ScorePerBit*uint(after-before)
 }
 
+// literalScanner can index a run of likely literals without doing a full
+// search at each byte. The returned position is not yet indexed.
+type literalScanner interface {
+	ScanLiterals(data []byte, mask, pos, end, window uint) uint
+}
+
 // parseLazy advances the stream's match index and emits commands. A lookup
 // also indexes its position, so a winning lookahead becomes the current
 // candidate without searching (or inserting) that position twice.
@@ -100,6 +106,19 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 			}
 			pos++
 			insert++
+			// After a dozen misses, scan for the next repeated prefix.
+			// Keep indexing every byte through medium-length literal fields;
+			// on longer runs hand back to sparse search.
+			const scanStart, scanLimit = 12, 128
+			if insert >= scanStart && insert < scanLimit && pos+keyLen < end {
+				if scanner, ok := h.(literalScanner); ok {
+					stop := min(pos+(scanLimit-insert), end-keyLen)
+					next := scanner.ScanLiterals(data, mask, pos, stop, window)
+					insert += next - pos
+					pos = next
+					continue
+				}
+			}
 			if pos > sparseAt {
 				// Progressively thin the index during long literal runs.
 				stride := uint(2)

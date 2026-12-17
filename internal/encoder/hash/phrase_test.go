@@ -34,6 +34,40 @@ func TestPhraseIndexContinuations(t *testing.T) {
 	}
 }
 
+func TestScanLiterals(t *testing.T) {
+	// The prefix crosses the ring boundary. Mirror its tail as the encoder does.
+	data := make([]byte, 64+8)
+	for i := range 64 {
+		data[i] = byte(i)
+	}
+	copy(data[62:], []byte{17, 18, 19, 20, 21})
+	copy(data[:3], data[64:67])
+	var h phraseIndex[[16]uint32]
+	h.Prepare(false, 64, data)
+	if got := h.ScanLiterals(data, 63, 12, 62, 63); got != 62 {
+		t.Fatalf("scan stopped at %d before limit", got)
+	}
+	if got := h.ScanLiterals(data, 63, 62, 63, 63); got != 62 {
+		t.Fatalf("missed repeated prefix at %d", got)
+	}
+	a, b := h.keys(data[62:])
+	if h.short[a] != 18 || h.long.counts[b] != 1 {
+		t.Fatal("scan indexed its stopping position")
+	}
+	var result SearchResult
+	// The full matcher can use the direct four-byte match at the wrap.
+	h.FindLongestMatch(nil, data, 63, []int{0, 0, 0, 0}, 62, 5, 62, 0, 62, &result)
+	if result.Len < 4 || result.Distance != 45 {
+		t.Fatalf("lost scanned history: %+v", result)
+	}
+
+	h.Prepare(false, 64, data)
+	h.Store(data, 63, 17)
+	if got := h.ScanLiterals(data, 63, 62, 63, 44); got != 63 {
+		t.Fatalf("stopped at expired prefix: %d", got)
+	}
+}
+
 func TestPhraseIndexReuse(t *testing.T) {
 	var h phraseIndex[[16]uint32]
 	data := make([]byte, 64)

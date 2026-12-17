@@ -2,6 +2,7 @@ package brotli
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"math/rand"
@@ -23,12 +24,19 @@ func frontierInputs(tb testing.TB) map[string][]byte {
 	for i := range 6000 {
 		fmt.Fprintf(&logs, "{\"ts\":%d,\"request\":\"%x\",\"status\":%d,\"url\":\"/api/items/%d\"}\n", 1700000000+i, random[i*8:i*8+8], 200+i%5, i%231)
 	}
+	// Long unpredictable fields alternate with highly reusable record framing.
+	var records bytes.Buffer
+	for i := range 1600 {
+		digest := base64.StdEncoding.EncodeToString(random[i*64 : (i+1)*64])
+		fmt.Fprintf(&records, "{\"id\":%d,\"integrity\":\"sha512-%s\"}\n", i, digest)
+	}
 	return map[string][]byte{
-		"text":   text,
-		"logs":   logs.Bytes(),
-		"random": random,
-		"runs":   bytes.Repeat([]byte("0123456789abcdef"), 16384),
-		"large":  bytes.Join([][]byte{text, logs.Bytes(), text}, nil),
+		"records": records.Bytes(),
+		"text":    text,
+		"logs":    logs.Bytes(),
+		"random":  random,
+		"runs":    bytes.Repeat([]byte("0123456789abcdef"), 16384),
+		"large":   bytes.Join([][]byte{text, logs.Bytes(), text}, nil),
 	}
 }
 
@@ -60,7 +68,7 @@ func benchmarkWriter(b *testing.B, src []byte, w interface {
 // are not equivalent across implementations; compare at similar output sizes.
 func BenchmarkFrontier(b *testing.B) {
 	inputs := frontierInputs(b)
-	for _, name := range []string{"text", "logs", "random", "runs", "large"} {
+	for _, name := range []string{"text", "logs", "records", "random", "runs", "large"} {
 		src := inputs[name]
 		for q := BestSpeed; q <= BestCompression; q++ {
 			b.Run(fmt.Sprintf("%s/native/Q%d", name, q), func(b *testing.B) {

@@ -55,6 +55,26 @@ func (h *phraseIndex[R]) keys(p []byte) (uint32, uint32) {
 	return prefix >> (h.shift - 1), (prefix + uint32(p[4])*0x9e3779b9) >> h.shift
 }
 
+// ScanLiterals uses the direct index as a cheap signal to resume full
+// matching. Collisions can hide a match, but never create a copy: the
+// normal search verifies and prices every candidate. Populate both
+// indexes so a later copy can start anywhere inside this literal run.
+func (h *phraseIndex[R]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
+	for ; pos < end; pos++ {
+		cur := data[pos&mask:]
+		a, b := h.keys(cur)
+		if last := h.short[a]; last != 0 {
+			prev := uint(last - 1)
+			if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
+				break
+			}
+		}
+		h.short[a] = uint32(pos + 1)
+		h.long.add(b, pos)
+	}
+	return pos
+}
+
 // Sparse probes in literal runs only populate the direct index.
 func (h *phraseIndex[R]) Store(data []byte, mask, pos uint) {
 	a, _ := h.keys(data[pos&mask:])
