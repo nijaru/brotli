@@ -76,19 +76,21 @@ func BenchmarkFrontier(b *testing.B) {
 func TestDualIndexInterop(t *testing.T) {
 	inputs := frontierInputs(t)
 	var output bytes.Buffer
-	w := NewWriterLevel(&output, 9)
-	for _, src := range [][]byte{inputs["text"][:4096], inputs["text"], inputs["large"], inputs["random"], inputs["logs"][:4096]} {
-		output.Reset()
-		w.Reset(&output)
-		if _, err := w.Write(src); err != nil {
-			t.Fatal(err)
-		}
-		if err := w.Close(); err != nil {
-			t.Fatal(err)
-		}
-		got, err := io.ReadAll(upstream.NewReader(&output))
-		if err != nil || !bytes.Equal(got, src) {
-			t.Fatalf("size %d: decoded %d: %v", len(src), len(got), err)
+	for q := 7; q <= 9; q++ {
+		w := NewWriterLevel(&output, q)
+		for _, src := range [][]byte{inputs["text"][:4096], inputs["text"], inputs["large"], inputs["random"], inputs["logs"][:4096]} {
+			output.Reset()
+			w.Reset(&output)
+			if _, err := w.Write(src); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(upstream.NewReader(&output))
+			if err != nil || !bytes.Equal(got, src) {
+				t.Fatalf("Q%d size %d: decoded %d: %v", q, len(src), len(got), err)
+			}
 		}
 	}
 }

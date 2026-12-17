@@ -88,15 +88,15 @@ func prepareDistanceCache(distance_cache []int, num_distances int) {
 }
 
 const (
-	literalByteScore   = 135
-	distanceBitPenalty = 30
-	ScoreBase          = (distanceBitPenalty * 8 * 8)
+	literalByteScore = 135
+	ScorePerBit      = 30
+	ScoreBase        = ScorePerBit * 8 * 8
 )
 
 func backwardReferenceScore(copy_length uint, backward_reference_offset uint) uint {
 	return ScoreBase + literalByteScore*uint(
 		copy_length,
-	) - distanceBitPenalty*uint(
+	) - ScorePerBit*uint(
 		common.Log2FloorNonZero(backward_reference_offset),
 	)
 }
@@ -248,7 +248,7 @@ func HasherSetup(
 	is_last bool,
 ) {
 	if *handle == nil || (*handle).Common().params != params.Hasher {
-		h := NewHasher(params.Hasher.Type_)
+		h := newHasher(params.Hasher)
 		h.Common().params = params.Hasher
 		h.Initialize(params)
 		*handle = h
@@ -279,8 +279,8 @@ func InitOrStitchToPreviousBlock(
 	self.StitchToPreviousBlock(input_size, position, data, mask)
 }
 
-func NewHasher(typ int) Handle {
-	switch typ {
+func newHasher(p common.HasherParams) Handle {
+	switch p.Type_ {
 	case 2:
 		return &hashLongestMatchQuickly{
 			bucketBits:    16,
@@ -306,13 +306,22 @@ func NewHasher(typ int) Handle {
 		return &h5{}
 	case 6:
 		return &h6{}
-	case 9:
-		return &dualIndex{}
+	case DualIndex:
+		switch p.Block_bits {
+		case 3:
+			return &dualIndex[[8]uint32, [8]uint32]{}
+		case 4:
+			return &dualIndex[[16]uint32, [16]uint32]{}
+		case 5:
+			return &dualIndex[[16]uint32, [32]uint32]{}
+		default:
+			panic("invalid dual index depth")
+		}
 	case 10:
 		return &H10{}
 	case 35:
 		return &hashComposite{
-			ha: NewHasher(3),
+			ha: newHasher(common.HasherParams{Type_: 3}),
 			hb: &hashRolling{jump: 4},
 		}
 	case 40:
@@ -345,15 +354,15 @@ func NewHasher(typ int) Handle {
 		}
 	case 55:
 		return &hashComposite{
-			ha: NewHasher(54),
+			ha: newHasher(common.HasherParams{Type_: 54}),
 			hb: &hashRolling{jump: 4},
 		}
 	case 65:
 		return &hashComposite{
-			ha: NewHasher(6),
+			ha: newHasher(common.HasherParams{Type_: 6}),
 			hb: &hashRolling{jump: 1},
 		}
 	}
 
-	panic(fmt.Sprintf("unknown hasher type: %d", typ))
+	panic(fmt.Sprintf("unknown hasher type: %d", p.Type_))
 }

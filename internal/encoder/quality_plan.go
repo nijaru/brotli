@@ -73,7 +73,7 @@ func NewPlan(quality, lgwin int, large bool) Plan {
 		p.Lgblock = lgwin
 	case quality < MinQualityForBlockSplit:
 		p.Lgblock = 14
-	case quality >= 9:
+	case quality >= 9 || (quality >= 7 && lgwin <= MaxWindowBits):
 		p.Lgblock = max(MinInputBlockBits, min(18, lgwin))
 	default:
 		p.Lgblock = MinInputBlockBits
@@ -101,11 +101,18 @@ func (p Plan) hasher(size uint) common.HasherParams {
 		if wide && q == 3 {
 			h.Type_ = 35
 		}
-	case q == 9 && !wide && win > 16:
-		h.Type_ = 9
-		h.Hash_len = 4
-		if long {
-			h.Hash_len = 5
+	case q >= 7 && !wide && win > 16:
+		h.Type_ = dualIndexType
+		h.Bucket_bits = 15
+		// Budget 8, 16 or 32 long-context probes. Larger histories
+		// get one additional doubling up to the same 32-probe cap.
+		h.Block_bits = q - 4
+		h.Num_last_distances_to_check = 10
+		if q == 9 {
+			h.Num_last_distances_to_check = 16
+		}
+		if long && q < 9 {
+			h.Block_bits++
 		}
 	case win <= 16:
 		switch {

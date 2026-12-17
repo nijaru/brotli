@@ -16,7 +16,8 @@ func TestDualIndexKeepsLongContext(t *testing.T) {
 		data[i*16+7] = byte(64 + i)
 	}
 	copy(data[768:], data[:16])
-	var h dualIndex
+	var h dualIndex[[16]uint32, [32]uint32]
+	h.params = common.HasherParams{Bucket_bits: 15, Block_bits: 5, Num_last_distances_to_check: 16}
 	h.Initialize(nil)
 	h.Prepare(true, 1024, data)
 	for i := uint(0); i <= 32; i++ {
@@ -31,17 +32,18 @@ func TestDualIndexKeepsLongContext(t *testing.T) {
 }
 
 func TestDualIndexTinyStitches(t *testing.T) {
-	var h dualIndex
+	var h dualIndex[[16]uint32, [32]uint32]
+	h.params = common.HasherParams{Bucket_bits: 15, Block_bits: 5, Num_last_distances_to_check: 16}
 	data := make([]byte, 64)
 	h.Prepare(true, 64, data)
 	for pos := range uint(16) {
 		h.StitchToPreviousBlock(1, pos, data, 63)
 	}
-	if h.nearCount[0] != 9 || h.farCount[0] != 9 {
-		t.Fatalf("expected 9 complete contexts, got %d and %d", h.nearCount[0], h.farCount[0])
+	if h.near.counts[0] != 9 || h.far.counts[0] != 9 {
+		t.Fatalf("expected 9 complete contexts, got %d and %d", h.near.counts[0], h.far.counts[0])
 	}
 	h.Prepare(true, 64, data)
-	if h.nearCount[0] != 0 || h.farCount[0] != 0 {
+	if h.near.counts[0] != 0 || h.far.counts[0] != 0 {
 		t.Fatal("stale indexes after reset")
 	}
 }

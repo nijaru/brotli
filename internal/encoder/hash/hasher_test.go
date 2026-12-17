@@ -18,7 +18,7 @@ func TestBucketSearchImprovesMatch(t *testing.T) {
 	copy(data[32:], "abcd")
 	copy(data[48:], "abcdefghijkl")
 	for _, typ := range []int{5, 6} {
-		h := NewHasher(typ)
+		h := newHasher(common.HasherParams{Type_: typ})
 		params := common.HasherParams{Bucket_bits: 8, Block_bits: 2, Hash_len: 4}
 		h.Common().params = params
 		h.Initialize(&common.EncoderParams{Hasher: params})

@@ -12,6 +12,8 @@ type (
 
 const (
 	ScoreBase              = hash.ScoreBase
+	ScorePerBit            = hash.ScorePerBit
+	dualIndexType          = hash.DualIndex
 	MaxNumMatchesH10       = hash.MaxNumMatchesH10
 	KHashMul32             = hash.KHashMul32
 	KCutoffTransformsCount = hash.KCutoffTransformsCount
@@ -19,10 +21,9 @@ const (
 )
 
 var (
-	NewHasher                   = hash.NewHasher
 	HasherSetup                 = hash.HasherSetup
 	HasherReset                 = hash.HasherReset
-	InitOrStitchToPreviousBlock  = hash.InitOrStitchToPreviousBlock
+	InitOrStitchToPreviousBlock = hash.InitOrStitchToPreviousBlock
 	BackwardMatchLength         = hash.BackwardMatchLength
 	BackwardMatchLengthCode     = hash.BackwardMatchLengthCode
 	FindAllMatchesH10           = hash.FindAllMatchesH10

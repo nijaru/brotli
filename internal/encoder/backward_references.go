@@ -33,12 +33,39 @@ func computeDistanceCode(distance uint, max_distance uint, dist_cache []int) uin
 	return distance + common.NumDistanceShortCodes - 1
 }
 
+const (
+	minMatchGain  = 100
+	literalSample = 1024
+)
+
+// Estimate the opportunity cost of a four-byte copy from the literals
+// left by the matcher, not the raw input (which also contains copies).
+// Reserve eight bits for command overhead on cheap literal runs. For
+// each bit above five per literal, credit the copy four more bits, down
+// to the usual minimum gain for high-entropy data.
+func matchThreshold(hist *[256]uint32) uint {
+	price := common.BitsEntropy(hist[:], uint(len(hist))) / literalSample
+	bits := 8 - 4*max(0, price-5)
+	return ScoreBase + uint(max(minMatchGain, bits*ScorePerBit))
+}
+
+// Beyond the six exact insert codes a literal can extend an existing
+// run without changing its command. Charge the marginal extra bits;
+// a tie keeps the earlier match.
+func delayPenalty(insert uint) uint {
+	before := GetInsertExtra(GetInsertLengthCode(insert))
+	after := GetInsertExtra(GetInsertLengthCode(insert + 1))
+	return 1 + ScorePerBit*uint(after-before)
+}
+
 // parseLazy advances the stream's match index and emits commands. A lookup
 // also indexes its position, so a winning lookahead becomes the current
 // candidate without searching (or inserting) that position twice.
 func (s *State) parseLazy(data []byte, mask, pos, size uint) {
-	const minScore = ScoreBase + 100
-	const delayCost = 175
+	minScore := uint(ScoreBase + minMatchGain)
+	var freq [256]uint32
+	samples := 0
+	adaptive := s.Params.Hasher.Type_ == dualIndexType
 	h := s.Hasher_
 	p := &s.Params
 	cache := s.DistCache[:]
@@ -58,12 +85,25 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 		*current = SearchResult{Score: minScore}
 		h.FindLongestMatch(&p.Dictionary, data, mask, cache, pos, end-pos, min(pos, window), 0, p.Dist.Max_distance, current)
 		if current.Score <= minScore {
+			if adaptive {
+				// Sparse search intentionally samples only the probed positions.
+				freq[data[pos&mask]]++
+				samples++
+				if samples == literalSample {
+					minScore = matchThreshold(&freq)
+					clear(freq[:])
+					samples = 0
+				}
+			}
 			pos++
 			insert++
 			if pos > sparseAt {
 				// Progressively thin the index during long literal runs.
 				stride := uint(2)
-				if pos > sparseAt+16*spree {
+				if adaptive && pos > sparseAt+32*spree && minScore == ScoreBase+minMatchGain {
+					// Long high-entropy runs rarely repay dense hash probes.
+					stride = 16
+				} else if pos > sparseAt+16*spree {
 					stride = 8
 				} else if pos > sparseAt+4*spree {
 					stride = 4
@@ -84,7 +124,11 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 				ahead.Len = min(current.Len-1, end-pos-1)
 			}
 			h.FindLongestMatch(&p.Dictionary, data, mask, cache, pos+1, end-pos-1, min(pos+1, window), 0, p.Dist.Max_distance, ahead)
-			if ahead.Score < current.Score+delayCost {
+			penalty := uint(175)
+			if adaptive && insert >= 6 {
+				penalty = delayPenalty(insert)
+			}
+			if ahead.Score < current.Score+penalty {
 				break
 			}
 			pos++

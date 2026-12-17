@@ -6,48 +6,61 @@ import (
 	"github.com/nijaru/brotli/internal/common"
 )
 
+// DualIndex identifies the budgeted two-index matcher in HasherParams.
+const DualIndex = 9
+
 // Index short prefixes and eight-byte contexts separately. Frequent short
 // prefixes must not evict a rare long phrase from the history.
-type dualIndex struct {
+type dualIndex[N, F positionRow] struct {
 	hasherCommon
-	near                []nearRow
-	far                 []farRow
-	nearCount, farCount []uint32
-	fiveBytePrefix      bool
-	bits                uint
+	near positionRows[N]
+	far  positionRows[F]
+	bits uint
 }
 
-// One cache line for recent prefixes, two for longer contexts.
-type nearRow [16]uint32
-type farRow [32]uint32
-
-func (*dualIndex) HashTypeLength() uint             { return 8 }
-func (*dualIndex) StoreLookahead() uint             { return 8 }
-func (*dualIndex) PrepareDistanceCache(cache []int) { prepareDistanceCache(cache, 16) }
-func (h *dualIndex) Initialize(_ *common.EncoderParams) {
-	h.fiveBytePrefix = h.params.Hash_len == 5
+// A row is a power-of-two circular queue. Separate counters keep resets
+// proportional to the number of keys rather than to the search depth.
+type positionRow interface {
+	[8]uint32 | [16]uint32 | [32]uint32
+}
+type positionRows[R positionRow] struct {
+	positions []R
+	counts    []uint32
 }
 
-func (h *dualIndex) Prepare(oneShot bool, size uint, _ []byte) {
-	// Small complete inputs cannot populate a full index. A streaming
-	// prefix, in contrast, is not an upper bound on future history.
-	bits := 15
-	if oneShot && size <= 1<<bits {
-		bits = 11
-	}
-	if len(h.nearCount) == 1<<bits {
-		clear(h.nearCount)
-		clear(h.farCount)
+func (r *positionRows[R]) reset(keys int) {
+	if len(r.counts) == keys {
+		clear(r.counts)
 		return
 	}
-	h.bits = uint(bits)
-	h.nearCount = make([]uint32, 1<<bits)
-	h.farCount = make([]uint32, 2<<bits)
-	h.near = make([]nearRow, 1<<bits)
-	h.far = make([]farRow, 2<<bits)
+	r.counts = make([]uint32, keys)
+	r.positions = make([]R, keys)
 }
 
-func (h *dualIndex) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
+func (r *positionRows[R]) add(key uint32, pos uint) {
+	n := r.counts[key]
+	row := &r.positions[key]
+	(*row)[n&uint32(len(*row)-1)] = uint32(pos)
+	r.counts[key] = n + 1
+}
+
+func (*dualIndex[N, F]) HashTypeLength() uint { return 8 }
+func (*dualIndex[N, F]) StoreLookahead() uint { return 8 }
+func (h *dualIndex[N, F]) PrepareDistanceCache(cache []int) {
+	prepareDistanceCache(cache, h.params.Num_last_distances_to_check)
+}
+func (*dualIndex[N, F]) Initialize(*common.EncoderParams) {}
+
+func (h *dualIndex[N, F]) Prepare(oneShot bool, size uint, _ []byte) {
+	h.bits = uint(h.params.Bucket_bits)
+	if oneShot && size <= 1<<15 {
+		h.bits = 11
+	}
+	h.near.reset(1 << h.bits)
+	h.far.reset(2 << h.bits)
+}
+
+func (h *dualIndex[N, F]) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
 	// Insert exactly the old positions that gained eight bytes of
 	// lookahead. Flush can divide a prefix across several tiny blocks.
 	const tail = 7
@@ -57,49 +70,43 @@ func (h *dualIndex) StitchToPreviousBlock(size, pos uint, data []byte, mask uint
 	}
 }
 
-func (h *dualIndex) keys(data []byte) (uint32, uint32) {
+func (h *dualIndex[N, F]) keys(data []byte) (uint32, uint32) {
 	word := binary.LittleEndian.Uint64(data)
 	a := uint32(word) * KHashMul32 >> (32 - h.bits)
-	if h.fiveBytePrefix {
-		a = uint32((word & 0xffffffffff) * kHashMul64Long >> (64 - h.bits))
-	}
 	return a, uint32(word * kHashMul64Long >> (63 - h.bits))
 }
 
-func (h *dualIndex) put(a, b uint32, pos uint) {
-	h.near[a][h.nearCount[a]&15] = uint32(pos)
-	h.nearCount[a]++
-	h.far[b][h.farCount[b]&31] = uint32(pos)
-	h.farCount[b]++
+func (h *dualIndex[N, F]) put(a, b uint32, pos uint) {
+	h.near.add(a, pos)
+	h.far.add(b, pos)
 }
 
 // Sparse search calls Store on isolated positions in literal runs.
 // Keep those inexpensive probes out of the longer-context index.
-func (h *dualIndex) Store(data []byte, mask, pos uint) {
+func (h *dualIndex[N, F]) Store(data []byte, mask, pos uint) {
 	a, _ := h.keys(data[pos&mask:])
-	h.near[a][h.nearCount[a]&15] = uint32(pos)
-	h.nearCount[a]++
+	h.near.add(a, pos)
 }
 
-func (h *dualIndex) StoreRange(data []byte, mask, start, end uint) {
+func (h *dualIndex[N, F]) StoreRange(data []byte, mask, start, end uint) {
 	for i := start; i < end; i++ {
 		a, b := h.keys(data[i&mask:])
 		h.put(a, b, i)
 	}
 }
 
-func (h *dualIndex) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, maxLen, maxBack, gap, maxDistance uint, out *SearchResult) {
+func (h *dualIndex[N, F]) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, maxLen, maxBack, gap, maxDistance uint, out *SearchResult) {
 	cur := pos & mask
 	initial := out.Score
 	out.Len, out.Len_code_delta = 0, 0
-	best := checkRecent(data, mask, cache[:16], pos, maxLen, maxBack, 0, out)
+	best := checkRecent(data, mask, cache[:h.params.Num_last_distances_to_check], pos, maxLen, maxBack, 0, out)
 	a, b := h.keys(data[cur:])
 
 	// Every match of eight or more bytes hashes to the same long row.
 	// Once one wins, skip the short row instead of probing its duplicates.
-	best = probeRow(data, mask, pos, maxLen, maxBack, best, out, h.far[b][:], h.farCount[b], 8)
+	best = probeRow(data, mask, pos, maxLen, maxBack, best, out, &h.far, b, 8)
 	if best < 8 {
-		probeRow(data, mask, pos, maxLen, maxBack, best, out, h.near[a][:], h.nearCount[a], 4)
+		probeRow(data, mask, pos, maxLen, maxBack, best, out, &h.near, a, 4)
 	}
 	h.put(a, b, pos)
 	if out.Score == initial {
@@ -107,15 +114,17 @@ func (h *dualIndex) FindLongestMatch(dict *common.EncoderDictionary, data []byte
 	}
 }
 
-func probeRow(data []byte, mask, pos, maxLen, maxBack, best uint, out *SearchResult, row []uint32, count uint32, minLen uint) uint {
+func probeRow[R positionRow](data []byte, mask, pos, maxLen, maxBack, best uint, out *SearchResult, r *positionRows[R], key uint32, minLen uint) uint {
 	cur := pos & mask
 	if best >= maxLen || cur+best > mask {
 		return best
 	}
 	probe := data[cur+best]
-	slots := uint32(len(row))
+	count := r.counts[key]
+	row := &r.positions[key]
+	slots := uint32(len(*row))
 	for i := uint32(1); i <= min(count, slots); i++ {
-		prev := uint(row[(count-i)&(slots-1)])
+		prev := uint((*row)[(count-i)&(slots-1)])
 		distance := pos - prev
 		if distance == 0 || distance > maxBack {
 			break
