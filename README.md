@@ -4,7 +4,7 @@ Pure-Go Brotli compression and decompression, forked from
 [`andybalholm/brotli`](https://github.com/andybalholm/brotli). Use the block
 API for byte slices or the streaming API for `io.Reader` and `io.Writer`.
 
-Requires Go 1.27 or later. This fork has no maintained releases, so install
+Requires Go 1.26 or later. This fork has no maintained releases, so install
 from `master`:
 
 ```sh

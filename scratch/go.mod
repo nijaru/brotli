@@ -1,3 +1,3 @@
 module github.com/nijaru/brotli/scratch
 
-go 1.27
+go 1.26
