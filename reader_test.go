@@ -221,3 +221,65 @@ func TestReaderReturnsOutputBeforeReadingNextMember(t *testing.T) {
 		t.Fatalf("final Read = %d, %v; want 0, EOF", n, err)
 	}
 }
+
+func FuzzReaderStreaming(f *testing.F) {
+	const maxOutput = 1 << 20
+	text := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog; "), 8)
+	for _, q := range []int{0, 1, 6, 11} {
+		wire := Encode(nil, text, q)
+		f.Add(wire, uint8(0), uint8(0))
+		f.Add(wire, uint8(26), uint8(62))
+		f.Add(append(bytes.Clone(wire), wire...), uint8(66), uint8(4))
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte, chunkMode, outMode uint8) {
+		chunk := int(chunkMode) + 1
+		out := int(outMode) + 1
+		r := NewReader(fragmentedInput{bytes.NewReader(data), chunk})
+		buf := make([]byte, out)
+		var got []byte
+		zeroReads := 0
+		for {
+			n, err := r.Read(buf)
+			if n < 0 || n > len(buf) {
+				t.Fatalf("Read returned n=%d for buffer of %d", n, len(buf))
+			}
+			got = append(got, buf[:n]...)
+			if len(got) > maxOutput {
+				return
+			}
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				want, decErr := DecodeLimit(nil, data, maxOutput)
+				if errors.Is(decErr, ErrOutputLimitExceeded) {
+					return
+				}
+				if decErr == nil {
+					t.Fatalf("Reader failed (%v), DecodeLimit succeeded with %d bytes", err, len(want))
+				}
+				return
+			}
+			if n == 0 {
+				zeroReads++
+				if zeroReads > 32 {
+					t.Fatal("Reader made no progress")
+				}
+			} else {
+				zeroReads = 0
+			}
+		}
+
+		want, err := DecodeLimit(nil, data, maxOutput)
+		if errors.Is(err, ErrOutputLimitExceeded) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("Reader succeeded with %d bytes, DecodeLimit failed: %v", len(got), err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("Reader output (%d bytes) differs from DecodeLimit (%d bytes)", len(got), len(want))
+		}
+	})
+}
