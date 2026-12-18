@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"unsafe"
 
 	"github.com/nijaru/brotli/internal/common"
 )
@@ -39,26 +40,125 @@ type pooledRingBuffer struct {
 	buf []byte
 }
 
-var ringBufferPool sync.Pool
+type fastDistBuf struct {
+	entries []fastDistEntry
+}
 
-func releaseStreamRing(s *Reader) {
-	rb := s.ringbuffer
-	if rb == nil {
-		return
+type readBufBox struct {
+	b []byte
+}
+
+// Scratch buffers can outlive their decoder through these pools. Bound
+// retention similarly to the ring buffer pool so a single large stream does
+// not pin arbitrarily large trees.
+const maxPooledScratchBytes = 1 << 20
+
+func poolableFastDist(entries []fastDistEntry) bool {
+	return cap(entries)*int(unsafe.Sizeof(fastDistEntry{})) <= maxPooledScratchBytes
+}
+
+func poolableHuffmanCodes(codes []common.HuffmanCode) bool {
+	return cap(codes)*int(unsafe.Sizeof(common.HuffmanCode{})) <= maxPooledScratchBytes
+}
+
+var ringBufferPool sync.Pool
+var fastDistPool sync.Pool
+var readBufPool = sync.Pool{New: func() any { return &readBufBox{b: make([]byte, readBufSize)} }}
+var blockTypeTreesPool sync.Pool
+var literalCodesPool sync.Pool
+var commandCodesPool sync.Pool
+var distanceCodesPool sync.Pool
+
+func acquireFastDist(needed int) *fastDistBuf {
+	if v := fastDistPool.Get(); v != nil {
+		if buf := v.(*fastDistBuf); cap(buf.entries) >= needed {
+			return buf
+		}
 	}
-	pooled := s.ringBufferPooled
-	s.ringbuffer = nil
-	s.ringbufferEnd = nil
-	s.ringBufferPooled = nil
-	s.ringbufferSize = 0
-	s.ringbufferMask = 0
-	s.new_ringbufferSize = 0
-	s.pos = 0
-	s.rbRoundtrips = 0
-	s.partialPosOut = 0
-	if pooled != nil && poolableRingBuffer(cap(rb)) {
-		pooled.buf = rb[:cap(rb)]
-		ringBufferPool.Put(pooled)
+	return &fastDistBuf{entries: make([]fastDistEntry, needed)}
+}
+
+func acquireHuffmanCodes(pool *sync.Pool, needed int) *huffmanCodeBuf {
+	if v := pool.Get(); v != nil {
+		if buf := v.(*huffmanCodeBuf); cap(buf.codes) >= needed {
+			buf.codes = buf.codes[:needed]
+			return buf
+		}
+	}
+	return &huffmanCodeBuf{codes: make([]common.HuffmanCode, needed)}
+}
+
+func releaseStreamWorkspace(s *Reader) {
+	if rb := s.ringbuffer; rb != nil {
+		pooled := s.ringBufferPooled
+		s.ringbuffer = nil
+		s.ringbufferEnd = nil
+		s.ringBufferPooled = nil
+		s.ringbufferSize = 0
+		s.ringbufferMask = 0
+		s.new_ringbufferSize = 0
+		s.pos = 0
+		s.rbRoundtrips = 0
+		s.partialPosOut = 0
+		if pooled != nil && poolableRingBuffer(cap(rb)) {
+			pooled.buf = rb[:cap(rb)]
+			ringBufferPool.Put(pooled)
+		}
+	}
+	if s.fastDistBuf != nil {
+		s.fastDistBuf.entries = s.fastDist[:0]
+		if poolableFastDist(s.fastDistBuf.entries) {
+			fastDistPool.Put(s.fastDistBuf)
+		}
+		s.fastDistBuf = nil
+		s.fastDist = nil
+		s.fastDistByContext = [4]*fastDistEntryTable{}
+	}
+	if s.blockTypeTreesBuf != nil {
+		s.blockTypeTreesBuf.codes = s.blockTypeTrees[:0]
+		if poolableHuffmanCodes(s.blockTypeTreesBuf.codes) {
+			blockTypeTreesPool.Put(s.blockTypeTreesBuf)
+		}
+		s.blockTypeTreesBuf = nil
+		s.blockTypeTrees = nil
+		s.blockLenTrees = nil
+	}
+	releaseHuffmanGroup(&s.literalHGroup, &literalCodesPool)
+	releaseHuffmanGroup(&s.insertCopyHGroup, &commandCodesPool)
+	releaseHuffmanGroup(&s.distanceHGroup, &distanceCodesPool)
+}
+
+func releaseHuffmanGroup(group *huffmanGroup, pool *sync.Pool) {
+	if group.codesBuf != nil {
+		group.codesBuf.codes = group.Codes[:0]
+		if poolableHuffmanCodes(group.codesBuf.codes) {
+			pool.Put(group.codesBuf)
+		}
+		group.codesBuf = nil
+	}
+	group.Codes = nil
+	clear(group.HTrees)
+	group.HTrees = group.HTrees[:0]
+}
+
+func (r *Reader) ensureReadBuf() {
+	if r.buf == nil {
+		if r.readBufBox == nil {
+			r.readBufBox = readBufPool.Get().(*readBufBox)
+		}
+		r.buf = r.readBufBox.b[:readBufSize]
+	}
+}
+
+func releaseReadBuf(s *Reader) {
+	if s.buf != nil {
+		if s.readBufBox != nil {
+			s.readBufBox.b = s.buf[:readBufSize]
+			readBufPool.Put(s.readBufBox)
+			s.readBufBox = nil
+		}
+		s.buf = nil
+		s.in = nil
 	}
 }
 
@@ -72,9 +172,6 @@ func NewReader(src io.Reader) *Reader {
 // Reset discards the current stream but retains the decoder workspace.
 func (r *Reader) Reset(src io.Reader) error {
 	r.reset(src, nil)
-	if r.buf == nil && src != nil {
-		r.buf = make([]byte, readBufSize)
-	}
 	return nil
 }
 
@@ -87,6 +184,7 @@ func (r *Reader) ResetBytes(src []byte) {
 func (r *Reader) reset(src io.Reader, in []byte) {
 	r.src, r.in = src, in
 	r.memberState = memberState{}
+	r.memberStateTail = memberStateTail{}
 	decoderStateInit(r)
 }
 
@@ -162,6 +260,7 @@ func (r *Reader) Read(p []byte) (n int, err error) {
 				}
 				return 0, io.EOF
 			}
+			r.ensureReadBuf()
 			m, readErr := r.src.Read(r.buf)
 			if m == 0 {
 				if readErr == io.EOF && r.state != stateDone {
@@ -217,6 +316,7 @@ func (r *Reader) Read(p []byte) (n int, err error) {
 		}
 
 		// Top off the buffer.
+		r.ensureReadBuf()
 		encN, err := r.src.Read(r.buf)
 		if encN == 0 {
 			// Not enough data to complete decoding.

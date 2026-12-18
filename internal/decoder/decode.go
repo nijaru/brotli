@@ -1729,7 +1729,7 @@ func (s *Reader) setCommandTree(table []common.HuffmanCode) {
 			continue
 		}
 		if depth > huffmanTableBits {
-			if depth > 10 {
+			if depth > fastCmdBits {
 				s.fastCmd[i] = commandEntry{}
 				continue
 			}
@@ -1774,7 +1774,9 @@ func prepareDistanceFast(s *Reader) {
 	if cap(s.fastDist) >= needed {
 		s.fastDist = s.fastDist[:needed]
 	} else {
-		s.fastDist = make([]fastDistEntry, needed)
+		buf := acquireFastDist(needed)
+		s.fastDistBuf = buf
+		s.fastDist = buf.entries[:needed]
 	}
 	for t := 0; t < trees; t++ {
 		tree := s.distanceHGroup.HTrees[t]
@@ -1804,7 +1806,7 @@ func prepareDistanceFast(s *Reader) {
 
 func readCommand(s *Reader, br *common.BitReader, insert *int) {
 	bits := br.Get16BitsUnmasked()
-	if e := &s.fastCmd[bits&1023]; e.total != 0 && e.total <= 32 {
+	if e := &s.fastCmd[bits&fastCmdMask]; e.total != 0 && e.total <= 32 {
 		br.DropBits(uint32(e.total))
 		s.distanceCode = -int(e.flags >> 2)
 		s.distanceContext = int(e.flags & 3)
@@ -1944,7 +1946,7 @@ CommandBegin:
 		// Keep the dominant short-command path local to the command loop;
 		// long codes fall back to the out-of-line parser.
 		bits := br.Get16BitsUnmasked()
-		e := &s.fastCmd[bits&1023]
+		e := &s.fastCmd[bits&fastCmdMask]
 		if uint32(e.total)-1 >= 32 {
 			readCommand(s, br, &i)
 		} else {
@@ -2513,7 +2515,9 @@ func (s *Reader) decodeMember(out *output) int {
 			if cap(s.blockTypeTrees) >= neededTrees {
 				s.blockTypeTrees = s.blockTypeTrees[:neededTrees]
 			} else {
-				s.blockTypeTrees = make([]common.HuffmanCode, neededTrees)
+				buf := acquireHuffmanCodes(&blockTypeTreesPool, neededTrees)
+				s.blockTypeTreesBuf = buf
+				s.blockTypeTrees = buf.codes
 			}
 
 			s.blockLenTrees = s.blockTypeTrees[3*common.HuffmanMaxSize258:]
@@ -2741,6 +2745,7 @@ func (s *Reader) decodeMember(out *output) int {
 					common.NumLiteralSymbols,
 					common.NumLiteralSymbols,
 					s.num_literalHtrees,
+					&literalCodesPool,
 				) {
 					allocation_success = false
 				}
@@ -2751,6 +2756,7 @@ func (s *Reader) decodeMember(out *output) int {
 					common.NumCommandSymbols,
 					common.NumCommandSymbols,
 					s.numBlockTypes[1],
+					&commandCodesPool,
 				) {
 					allocation_success = false
 				}
@@ -2761,6 +2767,7 @@ func (s *Reader) decodeMember(out *output) int {
 					num_distanceCodes,
 					maxDistSymbol,
 					s.numDistHtrees,
+					&distanceCodesPool,
 				) {
 					allocation_success = false
 				}
@@ -2775,7 +2782,7 @@ func (s *Reader) decodeMember(out *output) int {
 			fallthrough
 
 		case stateTreeGroup:
-			var hgroup *common.HuffmanTreeGroup = nil
+			var hgroup *huffmanGroup = nil
 			switch s.loopCounter {
 			case 0:
 				hgroup = &s.literalHGroup
@@ -2787,7 +2794,7 @@ func (s *Reader) decodeMember(out *output) int {
 				return saveErrorCode(s, decoderErrorUnreachable)
 			}
 
-			result = HuffmanTreeGroupDecode(hgroup, s)
+			result = HuffmanTreeGroupDecode(&hgroup.HuffmanTreeGroup, s)
 			if result != decoderSuccess {
 				break
 			}
@@ -2884,7 +2891,10 @@ func (s *Reader) decodeMember(out *output) int {
 				}
 			}
 			if !out.block {
-				releaseStreamRing(s)
+				releaseStreamWorkspace(s)
+				if s.bufferLength == 0 && len(s.in) == 0 {
+					releaseReadBuf(s)
+				}
 			}
 
 			return saveErrorCode(s, result)

@@ -128,7 +128,7 @@ CommandBegin:
 			bytePos = end
 		}
 		bits := uint32(val >> (bitPos & 63))
-		e := &s.fastCmd[bits&1023]
+		e := &s.fastCmd[bits&fastCmdMask]
 		if uint32(e.total)-1 >= 32 {
 			code, depth := lookupSymbol(bits, s.htreeCommand)
 			bitPos += uint32(depth)

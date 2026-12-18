@@ -2,6 +2,7 @@ package decoder
 
 import (
 	"io"
+	"sync"
 
 	"github.com/nijaru/brotli/internal/common"
 )
@@ -90,12 +91,23 @@ const (
 	stateReadBlockLengthSuffix
 )
 
+const (
+	fastCmdBits = 10
+	fastCmdSize = 1 << fastCmdBits
+	fastCmdMask = fastCmdSize - 1
+)
+
+// Reader splits member state around fastCmd so Reset clears transient fields
+// without touching the 16 KiB command cache. Keeping the cache inline at the
+// same offset also lets the fast command loop address it without indirection.
 type Reader struct {
 	src io.Reader
 	buf []byte // scratch space for reading from src
 	in  []byte // current chunk to decode; usually aliases buf
 
 	memberState
+	fastCmd [fastCmdSize]commandEntry
+	memberStateTail
 
 	// Stream policy and reusable workspace survive member boundaries.
 	maxWindowBits     uint32
@@ -104,13 +116,16 @@ type Reader struct {
 	contextModes      []byte
 	distContextMap    []byte
 	blockTypeTrees    []common.HuffmanCode
+	blockTypeTreesBuf *huffmanCodeBuf
 	blockLenTrees     []common.HuffmanCode
 	ringBufferPooled  *pooledRingBuffer
+	readBufBox        *readBufBox
+	fastDistBuf       *fastDistBuf
 	fastDist          []fastDistEntry
 	fastDistByContext [4]*fastDistEntryTable
-	literalHGroup     common.HuffmanTreeGroup
-	insertCopyHGroup  common.HuffmanTreeGroup
-	distanceHGroup    common.HuffmanTreeGroup
+	literalHGroup     huffmanGroup
+	insertCopyHGroup  huffmanGroup
+	distanceHGroup    huffmanGroup
 }
 
 // memberState owns all progress and borrowed slices for a single member.
@@ -122,19 +137,22 @@ type memberState struct {
 		u64 uint64
 		u8  [8]byte
 	}
-	bufferLength              uint32
-	pos                       int
-	maxBackwardDistance       int
-	maxDistance               int
-	ringbufferSize            int
-	ringbufferMask            int
-	distRbIdx                 int
-	distRb                    [4]int
-	errorCode                 int
-	sub_loopCounter           uint32
-	ringbufferEnd             []byte
-	htreeCommand              []common.HuffmanCode
-	fastCmd                   [1024]commandEntry
+	bufferLength        uint32
+	pos                 int
+	maxBackwardDistance int
+	maxDistance         int
+	ringbufferSize      int
+	ringbufferMask      int
+	distRbIdx           int
+	distRb              [4]int
+	errorCode           int
+	sub_loopCounter     uint32
+	ringbufferEnd       []byte
+	htreeCommand        []common.HuffmanCode
+}
+
+// memberStateTail holds the remaining per-member state after the command cache.
+type memberStateTail struct {
 	contextLookup             []byte
 	contextMapSlice           []byte
 	distHtreeByContext        [4]byte
@@ -193,6 +211,16 @@ type memberState struct {
 	dictionary                *common.Dictionary
 	transforms                *common.Transforms
 	trivialLiteralContexts    [8]uint32
+}
+
+// huffmanGroup tracks the pooled backing store alongside its common group view.
+type huffmanGroup struct {
+	common.HuffmanTreeGroup
+	codesBuf *huffmanCodeBuf
+}
+
+type huffmanCodeBuf struct {
+	codes []common.HuffmanCode
 }
 
 func decoderStateInit(s *Reader) bool {
@@ -274,10 +302,11 @@ func decoderStateCleanupAfterMetablock(s *Reader) {
 
 func decoderHuffmanTreeGroupInit(
 	s *Reader,
-	group *common.HuffmanTreeGroup,
+	group *huffmanGroup,
 	alphabetSize uint32,
 	maxSymbol uint32,
 	nTrees uint32,
+	codesPool *sync.Pool,
 ) bool {
 	var max_table_size uint = uint(common.KMaxHuffmanTableSize[(alphabetSize+31)>>5])
 	group.AlphabetSize = uint16(alphabetSize)
@@ -288,7 +317,9 @@ func decoderHuffmanTreeGroupInit(
 	if cap(group.Codes) >= int(neededCodes) {
 		group.Codes = group.Codes[:neededCodes]
 	} else {
-		group.Codes = make([]common.HuffmanCode, neededCodes)
+		buf := acquireHuffmanCodes(codesPool, int(neededCodes))
+		group.codesBuf = buf
+		group.Codes = buf.codes
 	}
 
 	if cap(group.HTrees) >= int(nTrees) {
