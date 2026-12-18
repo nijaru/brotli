@@ -138,8 +138,8 @@ CommandBegin:
 			if ni+nc <= 17 {
 				bitPos += ni + nc
 				rest := bits >> depth
-				ins = rest & common.BitMask(ni)
-				cpy = (rest >> ni) & common.BitMask(nc)
+				ins = rest & ((uint32(1) << ni) - 1)
+				cpy = (rest >> ni) & ((uint32(1) << nc) - 1)
 			} else {
 				if bitPos >= 32 {
 					end := bytePos + 4
@@ -148,7 +148,7 @@ CommandBegin:
 					bitPos ^= 32
 					bytePos = end
 				}
-				ins = uint32(val>>(bitPos&63)) & common.BitMask(ni)
+				ins = uint32(val>>(bitPos&63)) & ((uint32(1) << ni) - 1)
 				bitPos += ni
 				if bitPos >= 32 {
 					end := bytePos + 4
@@ -157,7 +157,7 @@ CommandBegin:
 					bitPos ^= 32
 					bytePos = end
 				}
-				cpy = uint32(val>>(bitPos&63)) & common.BitMask(nc)
+				cpy = uint32(val>>(bitPos&63)) & ((uint32(1) << nc) - 1)
 				bitPos += nc
 			}
 			distanceCode = int(cmd.DistanceCode)
@@ -416,7 +416,7 @@ PostLiterals:
 						bitPos ^= 32
 						bytePos = end
 					}
-					rest = uint32(val>>(bitPos&63)) & common.BitMask(n)
+					rest = uint32(val>>(bitPos&63)) & ((uint32(1) << n) - 1)
 					bitPos += n
 				}
 				distanceCode = base + (int(rest) << s.distancePostfixBits)

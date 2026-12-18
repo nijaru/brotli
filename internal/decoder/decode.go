@@ -362,7 +362,7 @@ func lookupSymbol(bits uint32, table []common.HuffmanCode) (uint16, uint32) {
 	entry := table[index]
 	n := uint32(entry.Bits)
 	if n > huffmanTableBits {
-		entry = table[index+uint32(entry.Value)+((bits&common.BitMask(n))>>huffmanTableBits)]
+		entry = table[index+uint32(entry.Value)+((bits&((uint32(1)<<n)-1))>>huffmanTableBits)]
 		n = huffmanTableBits + uint32(entry.Bits)
 	}
 	return entry.Value, n
