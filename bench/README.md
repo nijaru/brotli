@@ -28,7 +28,7 @@ Group by input SHA-256 and engine. Compare median throughput across rounds at si
 
 ## Current measured snapshot
 
-Encode is measured at `a3983e5` (the encoder is unchanged since); decode is measured at `afad3ac`. Runs used Apple M3 Max (darwin/arm64), Go 1.27.5, C Brotli 1.2.1 and Rust `brotli` 9.1.6, with `--rounds 2 -n 5`. Each cell is compressed bytes (encode) or fixture bytes (decode), followed by median throughput across rounds.
+Encode is measured at `a3983e5` (the encoder is unchanged since); decode is measured at `dad3360`. Runs used Apple M3 Max (darwin/arm64), Go 1.27.5, C Brotli 1.2.1 and Rust `brotli` 9.1.6, with `--rounds 2 -n 5`. Each cell is compressed bytes (encode) or fixture bytes (decode), followed by median throughput across rounds.
 
 ### Encode
 
@@ -55,11 +55,11 @@ Input sizes: `Isaac.Newton-Opticks.txt` 567,198 B; `package-lock.json` 159,770 B
 
 | File | Q | native block | native stream | c | rust | upstream |
 |---|---|---|---|---|---|---|
-| Isaac.Newton-Opticks.txt | 5 | 164713 B / 769.5 MB/s | 164713 B / 617.7 MB/s | 164713 B / 629.7 MB/s | 164713 B / 838.4 MB/s | 164713 B / 301.4 MB/s |
-| Isaac.Newton-Opticks.txt | 6 | 161164 B / 790.2 MB/s | 161164 B / 682.1 MB/s | 161164 B / 656.5 MB/s | 161164 B / 836.3 MB/s | 161164 B / 314.9 MB/s |
-| Isaac.Newton-Opticks.txt | 9 | 155781 B / 827.4 MB/s | 155781 B / 631.2 MB/s | 155781 B / 694.2 MB/s | 155781 B / 899.0 MB/s | 155781 B / 329.1 MB/s |
-| package-lock.json | 5 | 36784 B / 1448.1 MB/s | 36784 B / 1374.7 MB/s | 36784 B / 1090.6 MB/s | 36784 B / 1228.6 MB/s | 36784 B / 412.8 MB/s |
-| package-lock.json | 6 | 36536 B / 1533.7 MB/s | 36536 B / 1337.0 MB/s | 36536 B / 1113.6 MB/s | 36536 B / 1272.7 MB/s | 36536 B / 415.6 MB/s |
-| package-lock.json | 9 | 36009 B / 1548.3 MB/s | 36009 B / 1408.5 MB/s | 36009 B / 1133.2 MB/s | 36009 B / 1281.3 MB/s | 36009 B / 435.9 MB/s |
+| Isaac.Newton-Opticks.txt | 5 | 164713 B / 785.8 MB/s | 164713 B / 763.1 MB/s | 164713 B / 634.3 MB/s | 164713 B / 840.9 MB/s | 164713 B / 307.1 MB/s |
+| Isaac.Newton-Opticks.txt | 6 | 161164 B / 810.6 MB/s | 161164 B / 770.9 MB/s | 161164 B / 652.7 MB/s | 161164 B / 851.7 MB/s | 161164 B / 313.9 MB/s |
+| Isaac.Newton-Opticks.txt | 9 | 155781 B / 831.8 MB/s | 155781 B / 815.1 MB/s | 155781 B / 706.3 MB/s | 155781 B / 860.4 MB/s | 155781 B / 335.0 MB/s |
+| package-lock.json | 5 | 36784 B / 1417.7 MB/s | 36784 B / 1358.3 MB/s | 36784 B / 1100.4 MB/s | 36784 B / 1236.5 MB/s | 36784 B / 420.2 MB/s |
+| package-lock.json | 6 | 36536 B / 1463.7 MB/s | 36536 B / 1354.3 MB/s | 36536 B / 1158.1 MB/s | 36536 B / 1333.6 MB/s | 36536 B / 414.7 MB/s |
+| package-lock.json | 9 | 36009 B / 1565.8 MB/s | 36009 B / 1449.2 MB/s | 36009 B / 1216.4 MB/s | 36009 B / 1325.3 MB/s | 36009 B / 453.2 MB/s |
 
 `peak_rss_bytes` in the CSV includes the Go runtime and retained codec workspaces for native rows, so native RSS is not directly comparable to C/Rust. Keep the full CSV for RSS and first-encode measurements; this snapshot records the current compression/speed tradeoffs and remaining gaps.
