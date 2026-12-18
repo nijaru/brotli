@@ -69,19 +69,74 @@ func (h *phraseIndex[P, R]) keys(p []byte) (uint32, uint32) {
 // normal search verifies and prices every candidate. Populate both
 // indexes so a later copy can start anywhere inside this literal run.
 func (h *phraseIndex[P, R]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
-	for ; pos < end; pos++ {
-		cur := data[pos&mask:]
-		prefix := binary.LittleEndian.Uint32(cur) * KHashMul32
-		a := prefix >> (h.shift - 1)
-		if last := h.short[a]; last != 0 {
-			prev := uint(last - 1)
-			if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
-				break
+	counts := h.long.counts
+	switch rows := any(h.long.positions).(type) {
+	case [][4]P:
+		for ; pos < end; pos++ {
+			cur := data[pos&mask:]
+			prefix := binary.LittleEndian.Uint32(cur) * KHashMul32
+			a := prefix >> (h.shift - 1)
+			if last := h.short[a]; last != 0 {
+				prev := uint(last - 1)
+				if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
+					break
+				}
 			}
+			h.short[a] = P(pos + 1)
+			b := (prefix + uint32(cur[4])*0x9e3779b9) >> h.shift
+			n := counts[b]
+			rows[b][n&3] = P(pos)
+			counts[b] = n + 1
 		}
-		h.short[a] = P(pos + 1)
-		b := (prefix + uint32(cur[4])*0x9e3779b9) >> h.shift
-		h.long.add(b, pos)
+	case [][8]P:
+		for ; pos < end; pos++ {
+			cur := data[pos&mask:]
+			prefix := binary.LittleEndian.Uint32(cur) * KHashMul32
+			a := prefix >> (h.shift - 1)
+			if last := h.short[a]; last != 0 {
+				prev := uint(last - 1)
+				if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
+					break
+				}
+			}
+			h.short[a] = P(pos + 1)
+			b := (prefix + uint32(cur[4])*0x9e3779b9) >> h.shift
+			n := counts[b]
+			rows[b][n&7] = P(pos)
+			counts[b] = n + 1
+		}
+	case [][16]P:
+		for ; pos < end; pos++ {
+			cur := data[pos&mask:]
+			prefix := binary.LittleEndian.Uint32(cur) * KHashMul32
+			a := prefix >> (h.shift - 1)
+			if last := h.short[a]; last != 0 {
+				prev := uint(last - 1)
+				if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
+					break
+				}
+			}
+			h.short[a] = P(pos + 1)
+			b := (prefix + uint32(cur[4])*0x9e3779b9) >> h.shift
+			n := counts[b]
+			rows[b][n&15] = P(pos)
+			counts[b] = n + 1
+		}
+	default:
+		for ; pos < end; pos++ {
+			cur := data[pos&mask:]
+			prefix := binary.LittleEndian.Uint32(cur) * KHashMul32
+			a := prefix >> (h.shift - 1)
+			if last := h.short[a]; last != 0 {
+				prev := uint(last - 1)
+				if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
+					break
+				}
+			}
+			h.short[a] = P(pos + 1)
+			b := (prefix + uint32(cur[4])*0x9e3779b9) >> h.shift
+			h.long.add(b, pos)
+		}
 	}
 	return pos
 }
@@ -93,10 +148,38 @@ func (h *phraseIndex[P, R]) Store(data []byte, mask, pos uint) {
 }
 
 func (h *phraseIndex[P, R]) StoreRange(data []byte, mask, start, end uint) {
-	for i := start; i < end; i++ {
-		a, b := h.keys(data[i&mask:])
-		h.short[a] = P(i + 1)
-		h.long.add(b, i)
+	counts := h.long.counts
+	switch rows := any(h.long.positions).(type) {
+	case [][4]P:
+		for i := start; i < end; i++ {
+			a, b := h.keys(data[i&mask:])
+			h.short[a] = P(i + 1)
+			n := counts[b]
+			rows[b][n&3] = P(i)
+			counts[b] = n + 1
+		}
+	case [][8]P:
+		for i := start; i < end; i++ {
+			a, b := h.keys(data[i&mask:])
+			h.short[a] = P(i + 1)
+			n := counts[b]
+			rows[b][n&7] = P(i)
+			counts[b] = n + 1
+		}
+	case [][16]P:
+		for i := start; i < end; i++ {
+			a, b := h.keys(data[i&mask:])
+			h.short[a] = P(i + 1)
+			n := counts[b]
+			rows[b][n&15] = P(i)
+			counts[b] = n + 1
+		}
+	default:
+		for i := start; i < end; i++ {
+			a, b := h.keys(data[i&mask:])
+			h.short[a] = P(i + 1)
+			h.long.add(b, i)
+		}
 	}
 }
 
