@@ -156,7 +156,7 @@ func (h *H10) FindMatches(data []byte, mask, pos, limit, back uint, params *comm
 	n, best := h.search(data, mask, pos, limit, back, matches)
 	first := max(best+1, 4)
 	last := min(common.MaxStaticDictionaryMatchLen, limit)
-	if first > last {
+	if first > last || first > 24 {
 		return uint(n)
 	}
 	var words [common.MaxStaticDictionaryMatchLen + 1]uint32
