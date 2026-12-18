@@ -105,6 +105,7 @@ type Reader struct {
 	distContextMap   []byte
 	blockTypeTrees   []common.HuffmanCode
 	blockLenTrees    []common.HuffmanCode
+	fastDist         []fastDistEntry
 	literalHGroup    common.HuffmanTreeGroup
 	insertCopyHGroup common.HuffmanTreeGroup
 	distanceHGroup   common.HuffmanTreeGroup
@@ -132,7 +133,6 @@ type memberState struct {
 	ringbufferEnd             []byte
 	htreeCommand              []common.HuffmanCode
 	fastCmd                   [1024]commandEntry
-	fastDist                  []fastDistEntry
 	contextLookup             []byte
 	contextMapSlice           []byte
 	dist_contextMapSlice      []byte

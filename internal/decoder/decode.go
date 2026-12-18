@@ -1696,7 +1696,7 @@ func prepareDistanceFast(s *Reader) {
 	needed := trees << 8
 	remainingInput := int(s.br.InputLen - s.br.BytePos)
 	if trees == 0 || needed*4 > remainingInput {
-		s.fastDist = nil
+		s.fastDist = s.fastDist[:0]
 		return
 	}
 	if cap(s.fastDist) >= needed {
