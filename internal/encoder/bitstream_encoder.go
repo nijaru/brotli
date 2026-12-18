@@ -1529,7 +1529,16 @@ func emitCommands(input []byte, pos, mask uint, prev, prev2 byte, lut common.Con
 		}
 		cmds.block_len_--
 		extra, value := commandExtra(cmd)
-		cmds.storePrefix(cmds.entropy_ix_+uint(cmd.Cmd_prefix_), extra, value, &ix, storage)
+		// Prefix emission runs once per command and copy; keep the calls out.
+		sym := cmds.entropy_ix_ + uint(cmd.Cmd_prefix_)
+		depth := uint(cmds.depths_[sym])
+		bits := uint64(cmds.bits_[sym])
+		if depth+extra <= 56 {
+			WriteBits(depth+extra, bits|value<<depth, &ix, storage)
+		} else {
+			WriteBits(depth, bits, &ix, storage)
+			WriteBits(extra, value, &ix, storage)
+		}
 		for n := cmd.Insert_len_; n > 0; n-- {
 			if lit.block_len_ == 0 {
 				lit.nextBlock(literalStride, &ix, storage)
@@ -1560,7 +1569,17 @@ func emitCommands(input []byte, pos, mask uint, prev, prev2 byte, lut common.Con
 				if len(distanceMap) != 0 {
 					base = uint(distanceMap[base+uint(CommandDistanceContext(cmd))]) * dist.histogram_length_
 				}
-				dist.storePrefix(base+uint(cmd.Dist_prefix_&0x3ff), uint(cmd.Dist_prefix_>>10), uint64(cmd.Dist_extra_), &ix, storage)
+				extra := uint(cmd.Dist_prefix_ >> 10)
+				value := uint64(cmd.Dist_extra_)
+				sym := base + uint(cmd.Dist_prefix_&0x3ff)
+				depth := uint(dist.depths_[sym])
+				bits := uint64(dist.bits_[sym])
+				if depth+extra <= 56 {
+					WriteBits(depth+extra, bits|value<<depth, &ix, storage)
+				} else {
+					WriteBits(depth, bits, &ix, storage)
+					WriteBits(extra, value, &ix, storage)
+				}
 			}
 		}
 	}

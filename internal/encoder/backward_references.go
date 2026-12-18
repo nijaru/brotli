@@ -166,7 +166,16 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 		if len(s.Commands) == cap(s.Commands) {
 			s.growLazyCommands(len(s.Commands)-initial, size, end-pos-length)
 		}
-		s.Commands = append(s.Commands, MakeCommand(&p.Dist, insert, length, current.Len_code_delta, code))
+		// Keep command construction local in the hot parser loop.
+		cmd := Command{
+			Insert_len_: uint32(insert),
+			Copy_len_:   uint32(uint32(length) | uint32(byte(int8(current.Len_code_delta)))<<25),
+		}
+		common.PrefixEncodeCopyDistance(code,
+			uint(p.Dist.Num_direct_distance_codes), uint(p.Dist.Distance_postfix_bits),
+			&cmd.Dist_prefix_, &cmd.Dist_extra_)
+		GetLengthCode(insert, uint(int(length)+current.Len_code_delta), cmd.Dist_prefix_&0x3FF == 0, &cmd.Cmd_prefix_)
+		s.Commands = append(s.Commands, cmd)
 		s.NumLiterals += insert
 		insert = 0
 		sparseAt = pos + 2*length + spree

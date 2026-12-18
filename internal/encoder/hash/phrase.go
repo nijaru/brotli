@@ -26,7 +26,7 @@ func (*phraseIndex[P, R]) Initialize(*common.EncoderParams) {}
 
 func (h *phraseIndex[P, R]) Prepare(oneShot bool, size uint, _ []byte) {
 	bits := 15
-	if h.layout == layoutFast {
+	if h.layout != layoutDefault {
 		bits = 16
 	}
 	if oneShot {
@@ -149,7 +149,7 @@ func (h *phraseIndex[P, R]) FindLongestMatch(dict *common.EncoderDictionary, dat
 		}
 	}
 
-	if best < maxLen && cur+best <= mask {
+	if last != 0 && best < maxLen && cur+best <= mask {
 		probe := data[cur+best]
 		count := h.long.counts[b]
 		row := &h.long.positions[b]
@@ -158,7 +158,7 @@ func (h *phraseIndex[P, R]) FindLongestMatch(dict *common.EncoderDictionary, dat
 		for i := uint32(1); i <= limit; i++ {
 			prev := uint((*row)[(count-i)&(slots-1)])
 			distance := pos - prev
-			if distance == 0 || distance > maxBack {
+			if distance-1 >= maxBack {
 				break
 			}
 			prev &= mask
