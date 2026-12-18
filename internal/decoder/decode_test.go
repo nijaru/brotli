@@ -110,7 +110,7 @@ func TestFastCommandTable(t *testing.T) {
 	fast.setCommandTree(tree)
 	fast.dist_contextMapSlice = []byte{0, 1, 2, 3}
 	slow := fast
-	slow.fastCmd = [256]commandEntry{}
+	slow.fastCmd = [1024]commandEntry{}
 	for code := range 256 {
 		for bitPos := range uint32(8) {
 			val := (uint64(code) | 0xf68a97bd3512ce00) << bitPos

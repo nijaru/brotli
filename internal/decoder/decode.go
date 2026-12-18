@@ -1654,20 +1654,39 @@ type commandEntry struct {
 func (s *Reader) setCommandTree(table []common.HuffmanCode) {
 	s.htreeCommand = table
 	for i := range s.fastCmd {
-		if i >= len(table) || table[i].Bits == 0 || table[i].Bits > 8 {
+		rootIndex := i & huffmanTableMask
+		if rootIndex >= len(table) {
 			s.fastCmd[i] = commandEntry{}
 			continue
 		}
-		e := table[i]
+		e := table[rootIndex]
+		depth := uint32(e.Bits)
+		if depth == 0 {
+			s.fastCmd[i] = commandEntry{}
+			continue
+		}
+		if depth > huffmanTableBits {
+			if depth > 10 {
+				s.fastCmd[i] = commandEntry{}
+				continue
+			}
+			index := rootIndex + int(e.Value) + int((uint32(i)&common.BitMask(depth))>>huffmanTableBits)
+			if index >= len(table) {
+				s.fastCmd[i] = commandEntry{}
+				continue
+			}
+			e = table[index]
+			depth = huffmanTableBits + uint32(e.Bits)
+		}
 		cmd := common.CommandPrefixes[e.Value]
-		copyShift := e.Bits + cmd.InsertLenExtraBits
-		s.fastCmd[i] = commandEntry{cmd, e.Bits, copyShift, copyShift + cmd.CopyLenExtraBits}
+		copyShift := depth + uint32(cmd.InsertLenExtraBits)
+		s.fastCmd[i] = commandEntry{cmd, byte(depth), byte(copyShift), byte(copyShift + uint32(cmd.CopyLenExtraBits))}
 	}
 }
 
 func readCommand(s *Reader, br *common.BitReader, insert *int) {
 	bits := br.Get16BitsUnmasked()
-	if e := &s.fastCmd[byte(bits)]; e.total != 0 && e.total <= 32 {
+	if e := &s.fastCmd[bits&1023]; e.total != 0 && e.total <= 32 {
 		br.DropBits(uint32(e.total))
 		s.applyCommand(e.cmd,
 			(bits>>e.depth)&common.BitMask(uint32(e.cmd.InsertLenExtraBits)),
@@ -1804,7 +1823,7 @@ CommandBegin:
 		// Keep the dominant short-command path local to the command loop;
 		// long codes fall back to the out-of-line parser.
 		bits := br.Get16BitsUnmasked()
-		e := &s.fastCmd[byte(bits)]
+		e := &s.fastCmd[bits&1023]
 		if uint32(e.total)-1 >= 32 {
 			readCommand(s, br, &i)
 		} else {

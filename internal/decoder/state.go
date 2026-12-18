@@ -131,7 +131,7 @@ type memberState struct {
 	sub_loopCounter           uint32
 	ringbufferEnd             []byte
 	htreeCommand              []common.HuffmanCode
-	fastCmd                   [256]commandEntry
+	fastCmd                   [1024]commandEntry
 	contextLookup             []byte
 	contextMapSlice           []byte
 	dist_contextMapSlice      []byte
