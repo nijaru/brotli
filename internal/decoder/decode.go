@@ -1834,9 +1834,9 @@ CommandInner:
 				p1 = ringbuffer[0]
 			}
 		}
-		// One refill exposes at least 32 bits, enough for two 15-bit
-		// literals. Stop at block and output boundaries; the scalar loop
-		// handles odd tails, table switches and partial input.
+		// One refill exposes at least 32 bits. Decode the mandatory pair,
+		// then any additional literal whose 15-bit worst case still fits;
+		// stop at block and output boundaries for the scalar loop.
 		if safe == 0 && i >= 2 {
 			end := pos + min(i, int(s.blockLength[0]), rSize-pos)
 			start := pos
@@ -1844,10 +1844,18 @@ CommandInner:
 				bits := br.Get16BitsUnmasked()
 				v1, n1 := lookupSymbol(bits, s.literalTable(p1, p2))
 				v2, n2 := lookupSymbol(bits>>n1, s.literalTable(byte(v1), p1))
-				br.DropBits(n1 + n2)
+				used := n1 + n2
 				p2, p1 = byte(v1), byte(v2)
 				ringbuffer[pos], ringbuffer[pos+1] = p2, p1
 				pos += 2
+				for pos < end && used <= 32-15 {
+					value, n := lookupSymbol(bits>>used, s.literalTable(p1, p2))
+					used += n
+					p2, p1 = p1, byte(value)
+					ringbuffer[pos] = p1
+					pos++
+				}
+				br.DropBits(used)
 			}
 			i -= pos - start
 			s.blockLength[0] -= uint32(pos - start)
