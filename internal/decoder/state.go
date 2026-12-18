@@ -98,18 +98,19 @@ type Reader struct {
 	memberState
 
 	// Stream policy and reusable workspace survive member boundaries.
-	maxWindowBits    uint32
-	ringbuffer       []byte
-	contextMap       []byte
-	contextModes     []byte
-	distContextMap   []byte
-	blockTypeTrees   []common.HuffmanCode
-	blockLenTrees    []common.HuffmanCode
-	ringBufferPooled *pooledRingBuffer
-	fastDist         []fastDistEntry
-	literalHGroup    common.HuffmanTreeGroup
-	insertCopyHGroup common.HuffmanTreeGroup
-	distanceHGroup   common.HuffmanTreeGroup
+	maxWindowBits     uint32
+	ringbuffer        []byte
+	contextMap        []byte
+	contextModes      []byte
+	distContextMap    []byte
+	blockTypeTrees    []common.HuffmanCode
+	blockLenTrees     []common.HuffmanCode
+	ringBufferPooled  *pooledRingBuffer
+	fastDist          []fastDistEntry
+	fastDistByContext [4]*fastDistEntryTable
+	literalHGroup     common.HuffmanTreeGroup
+	insertCopyHGroup  common.HuffmanTreeGroup
+	distanceHGroup    common.HuffmanTreeGroup
 }
 
 // memberState owns all progress and borrowed slices for a single member.
@@ -136,7 +137,7 @@ type memberState struct {
 	fastCmd                   [1024]commandEntry
 	contextLookup             []byte
 	contextMapSlice           []byte
-	dist_contextMapSlice      []byte
+	distHtreeByContext        [4]byte
 	trivialLiteralContext     int
 	distanceContext           int
 	metaBlockRemainingLen     int
@@ -261,7 +262,8 @@ func decoderStateMetablockBegin(s *Reader) {
 	s.blockTypeRb[5] = 0
 	s.contextMapSlice = nil
 	s.literalHtree = nil
-	s.dist_contextMapSlice = nil
+	s.distHtreeByContext = [4]byte{}
+	s.fastDistByContext = [4]*fastDistEntryTable{}
 	s.distHtreeIndex = 0
 	s.contextLookup = nil
 }

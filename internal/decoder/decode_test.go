@@ -12,7 +12,7 @@ func TestCommandExtraBits(t *testing.T) {
 	tree := make([]common.HuffmanCode, 1<<huffmanTableBits)
 	var s Reader
 	s.htreeCommand = tree
-	s.dist_contextMapSlice = []byte{0, 1, 2, 3}
+	s.setDistanceContextMap([]byte{0, 1, 2, 3})
 	input := []byte{0x26, 0xb5, 0x5f, 0xc3, 0x1a, 0x48, 0xe3, 0x91}
 	for code := range common.CommandPrefixes {
 		for i := range tree {
@@ -108,7 +108,7 @@ func TestFastCommandTable(t *testing.T) {
 	}
 	var fast Reader
 	fast.setCommandTree(tree)
-	fast.dist_contextMapSlice = []byte{0, 1, 2, 3}
+	fast.setDistanceContextMap([]byte{0, 1, 2, 3})
 	slow := fast
 	slow.fastCmd = [1024]commandEntry{}
 	for code := range 256 {

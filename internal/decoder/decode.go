@@ -1255,6 +1255,17 @@ func detectTrivialLiteralBlockTypes(s *Reader) {
 	}
 }
 
+func (s *Reader) setDistanceContextMap(m []byte) {
+	for i := range s.distHtreeByContext {
+		if i < len(m) {
+			s.distHtreeByContext[i] = m[i]
+		} else {
+			s.distHtreeByContext[i] = 0
+		}
+	}
+	s.updateFastDistContexts()
+}
+
 func prepareLiteralDecoding(s *Reader) {
 	var context_mode byte
 	var trivial uint
@@ -1279,8 +1290,8 @@ func (s *Reader) switchBlock(safe, alphabet int) int {
 	case 1:
 		s.setCommandTree(s.insertCopyHGroup.HTrees[s.blockTypeRb[3]])
 	case 2:
-		s.dist_contextMapSlice = s.distContextMap[s.blockTypeRb[5]<<common.DistanceContextBits:]
-		s.distHtreeIndex = s.dist_contextMapSlice[s.distanceContext]
+		s.setDistanceContextMap(s.distContextMap[s.blockTypeRb[5]<<common.DistanceContextBits:])
+		s.distHtreeIndex = s.distHtreeByContext[s.distanceContext&3]
 	}
 	return decoderSuccess
 }
@@ -1663,14 +1674,38 @@ func safeReadDistance(s *Reader, br *common.BitReader) bool {
 	return true
 }
 
+// flags packs the distance context in bits 0-1 and explicit distance in bit 2.
 type commandEntry struct {
-	cmd                     common.CommandPrefix
-	depth, copyShift, total byte
+	insertMask, copyMask uint32
+	insertOffset         uint16
+	copyOffset           uint16
+	depth, copyShift     byte
+	total, flags         byte
 }
 
 type fastDistEntry struct {
 	value                  uint32
 	depth, extraBits, kind byte
+}
+
+type fastDistEntryTable [256]fastDistEntry
+
+// updateFastDistContexts points the four context slots at their prepared
+// tables. prepareDistanceFast owns fastDist for the whole command loop, so
+// the pointers remain valid until the next table build or metablock begin.
+func (s *Reader) updateFastDistContexts() {
+	if len(s.fastDist) == 0 {
+		s.fastDistByContext = [4]*fastDistEntryTable{}
+		return
+	}
+	for i := range s.fastDistByContext {
+		off := int(s.distHtreeByContext[i]) << 8
+		if off+256 <= len(s.fastDist) {
+			s.fastDistByContext[i] = (*fastDistEntryTable)(unsafe.Pointer(&s.fastDist[off]))
+		} else {
+			s.fastDistByContext[i] = nil
+		}
+	}
 }
 
 func (s *Reader) setCommandTree(table []common.HuffmanCode) {
@@ -1702,7 +1737,20 @@ func (s *Reader) setCommandTree(table []common.HuffmanCode) {
 		}
 		cmd := common.CommandPrefixes[e.Value]
 		copyShift := depth + uint32(cmd.InsertLenExtraBits)
-		s.fastCmd[i] = commandEntry{cmd, byte(depth), byte(copyShift), byte(copyShift + uint32(cmd.CopyLenExtraBits))}
+		flags := cmd.Context
+		if cmd.DistanceCode < 0 {
+			flags |= 4
+		}
+		s.fastCmd[i] = commandEntry{
+			insertMask:   common.BitMask(uint32(cmd.InsertLenExtraBits)),
+			copyMask:     common.BitMask(uint32(cmd.CopyLenExtraBits)),
+			insertOffset: cmd.InsertLenOffset,
+			copyOffset:   cmd.CopyLenOffset,
+			depth:        byte(depth),
+			copyShift:    byte(copyShift),
+			total:        byte(copyShift + uint32(cmd.CopyLenExtraBits)),
+			flags:        flags,
+		}
 	}
 }
 
@@ -1714,6 +1762,7 @@ func prepareDistanceFast(s *Reader) {
 	remainingInput := int(s.br.InputLen - s.br.BytePos)
 	if trees == 0 || needed*4 > remainingInput {
 		s.fastDist = s.fastDist[:0]
+		s.fastDistByContext = [4]*fastDistEntryTable{}
 		return
 	}
 	if cap(s.fastDist) >= needed {
@@ -1744,15 +1793,19 @@ func prepareDistanceFast(s *Reader) {
 			entries[i] = e
 		}
 	}
+	s.updateFastDistContexts()
 }
 
 func readCommand(s *Reader, br *common.BitReader, insert *int) {
 	bits := br.Get16BitsUnmasked()
 	if e := &s.fastCmd[bits&1023]; e.total != 0 && e.total <= 32 {
 		br.DropBits(uint32(e.total))
-		s.applyCommand(e.cmd,
-			(bits>>e.depth)&common.BitMask(uint32(e.cmd.InsertLenExtraBits)),
-			(bits>>e.copyShift)&common.BitMask(uint32(e.cmd.CopyLenExtraBits)), insert)
+		s.distanceCode = -int(e.flags >> 2)
+		s.distanceContext = int(e.flags & 3)
+		s.distHtreeIndex = s.distHtreeByContext[e.flags&3]
+		*insert = int(e.insertOffset) + int((bits>>(e.depth&31))&e.insertMask)
+		s.copyLength = int(e.copyOffset) + int((bits>>(e.copyShift&31))&e.copyMask)
+		s.blockLength[1]--
 		return
 	}
 	code, depth := lookupSymbol(bits, s.htreeCommand)
@@ -1789,7 +1842,7 @@ func safeReadCommand(s *Reader, br *common.BitReader, insert *int) bool {
 func (s *Reader) applyCommand(cmd common.CommandPrefix, ins, copyExtra uint32, insert *int) {
 	s.distanceCode = int(cmd.DistanceCode)
 	s.distanceContext = int(cmd.Context)
-	s.distHtreeIndex = s.dist_contextMapSlice[s.distanceContext]
+	s.distHtreeIndex = s.distHtreeByContext[s.distanceContext&3]
 	*insert = int(cmd.InsertLenOffset) + int(ins)
 	s.copyLength = int(cmd.CopyLenOffset) + int(copyExtra)
 	s.blockLength[1]--
@@ -1890,9 +1943,11 @@ CommandBegin:
 			readCommand(s, br, &i)
 		} else {
 			br.DropBits(uint32(e.total))
-			s.applyCommand(e.cmd,
-				(bits>>e.depth)&((uint32(1)<<e.cmd.InsertLenExtraBits)-1),
-				(bits>>e.copyShift)&((uint32(1)<<e.cmd.CopyLenExtraBits)-1), &i)
+			s.distanceCode = -int(e.flags >> 2)
+			s.distanceContext = int(e.flags & 3)
+			i = int(e.insertOffset) + int((bits>>(e.depth&31))&e.insertMask)
+			s.copyLength = int(e.copyOffset) + int((bits>>(e.copyShift&31))&e.copyMask)
+			s.blockLength[1]--
 		}
 	}
 
@@ -2067,14 +2122,15 @@ CommandPostDecodeLiterals:
 		}
 
 		if safe != 0 {
+			s.distHtreeIndex = s.distHtreeByContext[s.distanceContext&3]
 			if !safeReadDistance(s, br) {
 				result = decoderNeedsMoreInput
 				goto saveStateAndReturn
 			}
 		} else {
 			bits := br.Get16BitsUnmasked()
-			if len(s.fastDist) != 0 {
-				e := &s.fastDist[int(s.distHtreeIndex)<<8|int(bits&huffmanTableMask)]
+			if table := s.fastDistByContext[s.distanceContext&3]; table != nil {
+				e := &table[bits&huffmanTableMask]
 				if e.kind != 0 {
 					br.DropBits(uint32(e.depth))
 					s.blockLength[2]--
@@ -2092,7 +2148,7 @@ CommandPostDecodeLiterals:
 				}
 			}
 			{
-				symbol, depth := lookupSymbol(bits, s.distanceHGroup.HTrees[s.distHtreeIndex])
+				symbol, depth := lookupSymbol(bits, s.distanceHGroup.HTrees[s.distHtreeByContext[s.distanceContext&3]])
 				br.DropBits(uint32(depth))
 				s.blockLength[2]--
 				s.distanceContext = 0
@@ -2732,7 +2788,7 @@ func (s *Reader) decodeMember(out *output) int {
 			s.loopCounter++
 			if s.loopCounter >= 3 {
 				prepareLiteralDecoding(s)
-				s.dist_contextMapSlice = s.distContextMap
+				s.setDistanceContextMap(s.distContextMap)
 				s.setCommandTree(s.insertCopyHGroup.HTrees[0])
 				prepareDistanceFast(s)
 				out.prepareHistory(s)

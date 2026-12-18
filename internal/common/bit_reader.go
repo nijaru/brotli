@@ -67,10 +67,11 @@ func (br *BitReader) CheckInputAmount(num uint) bool {
 
 func (br *BitReader) FillBitWindow(nBits uint32) {
 	if br.BitPos >= 32 {
-		br.Val >>= 32
+		end := br.BytePos + 4
+		next := uint64(binary.LittleEndian.Uint32(br.Input[br.BytePos:end]))
+		br.Val = (br.Val >> 32) | (next << 32)
 		br.BitPos ^= 32 /* here same as -= 32 because of the if condition */
-		br.Val |= uint64(binary.LittleEndian.Uint32(br.Input[br.BytePos:])) << 32
-		br.BytePos += 4
+		br.BytePos = end
 	}
 }
 
@@ -91,7 +92,8 @@ func (br *BitReader) PullByte() bool {
 }
 
 func (br *BitReader) GetBitsUnmasked() uint64 {
-	return br.Val >> br.BitPos
+	// Warmup and refill keep BitPos < 64; the mask removes the shift guard.
+	return br.Val >> (br.BitPos & 63)
 }
 
 func (br *BitReader) Get16BitsUnmasked() uint32 {
