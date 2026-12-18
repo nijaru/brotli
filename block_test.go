@@ -87,8 +87,7 @@ func BenchmarkDecodeDestination(b *testing.B) {
 				b.ReportAllocs()
 				var got []byte
 				var err error
-				b.ResetTimer()
-				for range b.N {
+				for b.Loop() {
 					got, err = Decode(dst, compressed)
 					if err != nil {
 						b.Fatal(err)

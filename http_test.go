@@ -161,7 +161,7 @@ func TestHTTPCompressorWithLevelPreservesUpstreamVary(t *testing.T) {
 
 	for _, v := range rec.Header().Values("Vary") {
 		if v == "Accept-Encoding" {
-			t.Fatal("upstream-compatible compressor added Accept-Encoding to an existing Vary header")
+			t.Fatal("HTTPCompressorWithLevel added Accept-Encoding to an existing Vary header")
 		}
 	}
 }
@@ -319,8 +319,7 @@ func BenchmarkHTTPResponseCompression(b *testing.B) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Accept-Encoding", "br")
 
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		rec := httptest.NewRecorder()
 		w := HTTPCompressorWithLevel(rec, req, DefaultCompression)
 		w.Write(input)
@@ -345,8 +344,7 @@ func BenchmarkHTTPCompressorWithErrorVary(b *testing.B) {
 				rec.Header().Add("Vary", value)
 			}
 			b.ReportAllocs()
-			b.ResetTimer()
-			for range b.N {
+			for b.Loop() {
 				w, err := HTTPCompressorWithError(rec, req, DefaultCompression)
 				if err != nil {
 					b.Fatal(err)
@@ -364,8 +362,7 @@ func BenchmarkHTTPResponseCompressionNoPool(b *testing.B) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Accept-Encoding", "br")
 
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		rec := httptest.NewRecorder()
 		rec.Header().Set("Content-Encoding", "br")
 		w := NewWriterLevel(rec, DefaultCompression)

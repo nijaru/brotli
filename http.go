@@ -44,8 +44,8 @@ func (pw *pooledWriterWrapper) Close() error {
 	return err
 }
 
-// HTTPCompressorWithLevel is the upstream-compatible compressor. It preserves
-// upstream v1.2.2's Accept-Encoding parsing, identity selection, and Vary behavior.
+// HTTPCompressorWithLevel uses the permissive header parsing, identity
+// selection, and Vary behavior of the original upstream helper.
 func HTTPCompressorWithLevel(w http.ResponseWriter, r *http.Request, level int) io.WriteCloser {
 	if w.Header().Get("Vary") == "" {
 		w.Header().Set("Vary", "Accept-Encoding")
@@ -97,7 +97,7 @@ func compressorForEncoding(w http.ResponseWriter, level int, encoding string) (i
 
 func addVaryAcceptEncoding(w http.ResponseWriter) {
 	for _, line := range w.Header().Values("Vary") {
-		for _, token := range strings.Split(line, ",") {
+		for token := range strings.SplitSeq(line, ",") {
 			token = strings.TrimSpace(token)
 			if token == "*" || strings.EqualFold(token, "Accept-Encoding") {
 				return
@@ -216,7 +216,7 @@ type acceptSpec struct {
 	Q     float64
 }
 
-// parseAcceptUpstream mirrors the upstream parser for compatibility.
+// parseAcceptUpstream mirrors the original upstream parser.
 func parseAcceptUpstream(header http.Header, key string) (specs []acceptSpec) {
 loop:
 	for _, s := range header[key] {

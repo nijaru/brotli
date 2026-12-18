@@ -104,8 +104,7 @@ func BenchmarkMixedBlockSplit(b *testing.B) {
 	cmds, data := mixedSplitInput()
 	mb := new(MetaBlockSplit)
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		InitBlockSplit(&mb.Literal_split)
 		InitBlockSplit(&mb.Command_split)
 		InitBlockSplit(&mb.Distance_split)

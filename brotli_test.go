@@ -520,8 +520,7 @@ func BenchmarkEncodeLevels(b *testing.B) {
 		b.Run(fmt.Sprintf("%d", level), func(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(opticks)))
-			b.ResetTimer()
-			for range b.N {
+			for b.Loop() {
 				w := NewWriterLevel(io.Discard, level)
 				w.Write(opticks)
 				w.Close()
@@ -545,8 +544,7 @@ func BenchmarkEncodeLevelsReset(b *testing.B) {
 		b.Run(fmt.Sprintf("%d", level), func(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(opticks)))
-			b.ResetTimer()
-			for range b.N {
+			for b.Loop() {
 				w.Reset(io.Discard)
 				w.Write(opticks)
 				w.Close()
@@ -571,8 +569,7 @@ func BenchmarkDecodeLevels(b *testing.B) {
 		b.Run(fmt.Sprintf("%d", level), func(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(opticks)))
-			b.ResetTimer()
-			for range b.N {
+			for b.Loop() {
 				io.Copy(io.Discard, NewReader(bytes.NewReader(compressed)))
 			}
 		})
@@ -590,8 +587,7 @@ func BenchmarkBlockEncode(b *testing.B) {
 			var dst []byte
 			b.ReportAllocs()
 			b.SetBytes(int64(len(opticks)))
-			b.ResetTimer()
-			for range b.N {
+			for b.Loop() {
 				dst = Encode(dst, opticks, level)
 			}
 		})
@@ -611,8 +607,7 @@ func BenchmarkBlockDecode(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(opticks)))
 			var err error
-			b.ResetTimer()
-			for range b.N {
+			for b.Loop() {
 				dst, err = Decode(dst, compressed)
 				if err != nil {
 					b.Fatal(err)

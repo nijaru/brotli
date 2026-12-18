@@ -4,7 +4,7 @@ Pure-Go Brotli compression and decompression, forked from
 [`andybalholm/brotli`](https://github.com/andybalholm/brotli). Use the block
 API for byte slices or the streaming API for `io.Reader` and `io.Writer`.
 
-Requires Go 1.23 or later. This fork has no maintained releases, so install
+Requires Go 1.24 or later. This fork has no maintained releases, so install
 from `master`:
 
 ```sh
@@ -103,14 +103,13 @@ if err != nil {
 defer w.Close()
 ```
 
-## Upstream compatibility
+## API notes
 
-The streaming API and HTTP helpers target upstream v1.2.2 compatibility. `WriterOptions` retains
-its two fields, `Quality` and `LGWin`. `HTTPCompressor` and
-`HTTPCompressorWithLevel` preserve that version's header parsing, identity
-fallback, and `Vary` behavior. Pre-shared dictionaries and upstream's
-experimental matchfinder API (`NewWriterV2`, `Encoder`, `FastEncoder`) are
-not supported.
+`WriterOptions` has two fields, `Quality` and `LGWin`; use `WriterConfig` for
+large-window encoding. `HTTPCompressor` and `HTTPCompressorWithLevel` retain
+the permissive header parsing and identity fallback of the original upstream
+helpers. Pre-shared dictionaries and `NewWriterV2`, `Encoder`, and
+`FastEncoder` are not supported.
 
 ## Testing and benchmarks
 
