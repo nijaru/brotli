@@ -156,9 +156,16 @@ func (h *phraseIndex[P, R]) FindLongestMatch(dict *common.EncoderDictionary, dat
 		slots := uint32(len(*row))
 		limit := min(count, slots)
 		// A delay probe only needs a follow-up that clears the parser
-		// threshold, so inspect the newest half of a full row.
-		if out.Lookahead && limit > slots/2 {
-			limit = slots / 2
+		// threshold, so inspect the newest half of a full row. Q5's
+		// structured layout trades a little density for a smaller budget.
+		if out.Lookahead {
+			cap := slots / 2
+			if h.params.Block_bits == 3 && h.layout == layoutWide {
+				cap = slots / 4
+			}
+			if limit > cap {
+				limit = cap
+			}
 		}
 		for i := uint32(1); i <= limit; i++ {
 			prev := uint((*row)[(count-i)&(slots-1)])
