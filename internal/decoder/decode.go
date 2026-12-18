@@ -1841,22 +1841,41 @@ CommandInner:
 		if safe == 0 && i >= 2 {
 			end := pos + min(i, int(s.blockLength[0]), rSize-pos)
 			start := pos
-			for pos+1 < end && br.CheckInputAmount(28) {
-				bits := br.Get16BitsUnmasked()
-				v1, n1 := lookupSymbol(bits, s.literalTable(p1, p2))
-				v2, n2 := lookupSymbol(bits>>n1, s.literalTable(byte(v1), p1))
-				used := n1 + n2
-				p2, p1 = byte(v1), byte(v2)
-				ringbuffer[pos], ringbuffer[pos+1] = p2, p1
-				pos += 2
-				for pos < end && used <= 32-15 {
-					value, n := lookupSymbol(bits>>used, s.literalTable(p1, p2))
-					used += n
-					p2, p1 = p1, byte(value)
-					ringbuffer[pos] = p1
-					pos++
+			if s.trivialLiteralContext != 0 {
+				table := s.literalHtree
+				for pos+1 < end && br.CheckInputAmount(28) {
+					bits := br.Get16BitsUnmasked()
+					v1, n1 := lookupSymbol(bits, table)
+					v2, n2 := lookupSymbol(bits>>n1, table)
+					used := n1 + n2
+					ringbuffer[pos], ringbuffer[pos+1] = byte(v1), byte(v2)
+					pos += 2
+					for pos < end && used <= 32-15 {
+						value, n := lookupSymbol(bits>>used, table)
+						used += n
+						ringbuffer[pos] = byte(value)
+						pos++
+					}
+					br.DropBits(used)
 				}
-				br.DropBits(used)
+			} else {
+				for pos+1 < end && br.CheckInputAmount(28) {
+					bits := br.Get16BitsUnmasked()
+					v1, n1 := lookupSymbol(bits, s.literalTable(p1, p2))
+					v2, n2 := lookupSymbol(bits>>n1, s.literalTable(byte(v1), p1))
+					used := n1 + n2
+					p2, p1 = byte(v1), byte(v2)
+					ringbuffer[pos], ringbuffer[pos+1] = p2, p1
+					pos += 2
+					for pos < end && used <= 32-15 {
+						value, n := lookupSymbol(bits>>used, s.literalTable(p1, p2))
+						used += n
+						p2, p1 = p1, byte(value)
+						ringbuffer[pos] = p1
+						pos++
+					}
+					br.DropBits(used)
+				}
 			}
 			i -= pos - start
 			s.blockLength[0] -= uint32(pos - start)
@@ -1879,21 +1898,38 @@ CommandInner:
 				}
 				goto CommandInner
 			}
-			table := s.literalTable(p1, p2)
-			if safe == 0 {
-				value, n := lookupSymbol(br.Get16BitsUnmasked(), table)
-				br.DropBits(n)
-				p2, p1 = p1, byte(value)
-			} else {
-				var literal uint32
-				if !safeReadSymbol(table, br, &literal) {
-					s.state = stateCommandInner
-					result = decoderNeedsMoreInput
-					goto saveStateAndReturn
+			if s.trivialLiteralContext != 0 {
+				table := s.literalHtree
+				if safe == 0 {
+					value, n := lookupSymbol(br.Get16BitsUnmasked(), table)
+					br.DropBits(n)
+					ringbuffer[pos] = byte(value)
+				} else {
+					var literal uint32
+					if !safeReadSymbol(table, br, &literal) {
+						s.state = stateCommandInner
+						result = decoderNeedsMoreInput
+						goto saveStateAndReturn
+					}
+					ringbuffer[pos] = byte(literal)
 				}
-				p2, p1 = p1, byte(literal)
+			} else {
+				table := s.literalTable(p1, p2)
+				if safe == 0 {
+					value, n := lookupSymbol(br.Get16BitsUnmasked(), table)
+					br.DropBits(n)
+					p2, p1 = p1, byte(value)
+				} else {
+					var literal uint32
+					if !safeReadSymbol(table, br, &literal) {
+						s.state = stateCommandInner
+						result = decoderNeedsMoreInput
+						goto saveStateAndReturn
+					}
+					p2, p1 = p1, byte(literal)
+				}
+				ringbuffer[pos] = p1
 			}
-			ringbuffer[pos] = p1
 			s.blockLength[0]--
 			i--
 			pos++
