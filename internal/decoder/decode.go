@@ -1,6 +1,7 @@
 package decoder
 
 import (
+	"encoding/binary"
 	"unsafe"
 
 	"github.com/nijaru/brotli/internal/common"
@@ -2023,8 +2024,13 @@ CommandPostDecodeLiterals:
 		if i > distance || distance > pos || pos+i >= rSize || pos+32 > len(ringbuffer) {
 			goto CommandPostWrapCopy
 		}
+		// The guard above guarantees non-overlap for the copied prefix
+		// and 32 writable bytes in the ring buffer.
 		src := pos - distance
-		copy(ringbuffer[pos:], ringbuffer[src:src+16])
+		dst := ringbuffer[pos : pos+16]
+		from := ringbuffer[src : src+16]
+		binary.LittleEndian.PutUint64(dst, binary.LittleEndian.Uint64(from))
+		binary.LittleEndian.PutUint64(dst[8:], binary.LittleEndian.Uint64(from[8:]))
 		if i > 16 {
 			copy(ringbuffer[pos+16:], ringbuffer[src+16:src+max(i, 32)])
 		}
