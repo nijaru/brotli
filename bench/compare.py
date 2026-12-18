@@ -35,7 +35,7 @@ def build(tmp, base):
             tar.extractall(old, filter="data")
         engines["baseline"] = tmp / "baseline"
         run("go", "build", "-o", engines["baseline"], driver, cwd=old)
-    flags = run("pkg-config", "--cflags", "--libs", "libbrotlienc").decode()
+    flags = run("pkg-config", "--cflags", "--libs", "libbrotlienc", "libbrotlidec").decode()
     engines["c"] = tmp / "c"
     run("cc", "-O3", HERE / "c.c", "-o", engines["c"], *shlex.split(flags))
     run("cargo", "build", "--release", "--locked", "--target-dir", tmp, cwd=HERE)
@@ -43,17 +43,25 @@ def build(tmp, base):
     return engines
 
 
-def measure(binary, name, q, count, src):
+def measure(binary, mode, name, q, count, payload, original):
     # File-backed stdio avoids pipe deadlocks while wait4 collects per-child RSS.
     with (
         tempfile.TemporaryFile() as source,
         tempfile.TemporaryFile() as output,
         tempfile.TemporaryFile() as log,
     ):
-        source.write(src)
+        source.write(payload)
         source.seek(0)
         with subprocess.Popen(
-            [binary, name, str(q), str(count), str(len(src))],
+            [
+                binary,
+                mode,
+                name,
+                str(q),
+                str(count),
+                str(len(payload)),
+                str(len(original)),
+            ],
             stdin=source,
             stdout=output,
             stderr=log,
@@ -69,9 +77,13 @@ def measure(binary, name, q, count, src):
     rss = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
     if len(times) != count or min(times) <= 0:
         raise ValueError(f"invalid samples: {name} Q{q}")
-    if run("brotli", "-dc", data=encoded) != src:
-        raise ValueError(f"round trip failed: {name} Q{q}")
-    return len(encoded), times, rss
+    if mode == "encode":
+        if run("brotli", "-dc", data=encoded) != original:
+            raise ValueError(f"round trip failed: {name} Q{q}")
+        return len(encoded), times, rss
+    if encoded != original:
+        raise ValueError(f"decode mismatch: {name} Q{q}")
+    return len(payload), times, rss
 
 
 def main():
@@ -86,6 +98,11 @@ def main():
     )
     parser.add_argument(
         "--base", default=BASE, help="local Git commit, or none to skip"
+    )
+    parser.add_argument(
+        "--decode",
+        action="store_true",
+        help="compare decoders on brotli-CLI streams compressed at each -q",
     )
     args = parser.parse_args()
     if args.n < 2 or args.rounds < 1:
@@ -104,6 +121,18 @@ def main():
     rng = random.Random(42)
     with tempfile.TemporaryDirectory() as tmp:
         engines = build(Path(tmp), base)
+        if args.decode:
+            decoders = {
+                "native": engines["native"],
+                "native-stream": engines["native"],
+                "upstream": engines["upstream"],
+                "c": engines["c"],
+                "rust": engines["rust"],
+            }
+            if "baseline" in engines:
+                decoders["baseline"] = engines["baseline"]
+                decoders["baseline-stream"] = engines["baseline"]
+            engines = decoders
         out = csv.writer(sys.stdout)
         out.writerow(
             [
@@ -127,11 +156,26 @@ def main():
             if not src:
                 raise ValueError(f"empty corpus file: {path}")
             digest = hashlib.sha256(src).hexdigest()
+            compressed = None
+            if args.decode:
+                compressed = {}
+                for q in args.q:
+                    data = run("brotli", "-q", str(q), "-c", data=src)
+                    if run("brotli", "-dc", data=data) != src:
+                        raise ValueError(f"failed to prepare compressed fixture: Q{q}")
+                    compressed[q] = data
             cases = [(name, q) for name in engines for q in args.q]
             for r in range(args.rounds):
                 rng.shuffle(cases)
                 for name, q in cases:
-                    size, times, rss = measure(engines[name], name, q, args.n, src)
+                    if args.decode:
+                        size, times, rss = measure(
+                            engines[name], "decode", name, q, args.n, compressed[q], src
+                        )
+                    else:
+                        size, times, rss = measure(
+                            engines[name], "encode", name, q, args.n, src, src
+                        )
                     median = statistics.median(times[1:])
                     out.writerow(
                         [

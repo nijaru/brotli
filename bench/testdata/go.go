@@ -13,37 +13,77 @@ import (
 )
 
 func main() {
-	q, err := strconv.Atoi(os.Args[2])
+	mode := os.Args[1]
+	name := os.Args[2]
+	param, err := strconv.Atoi(os.Args[3])
 	if err != nil {
 		panic(err)
 	}
-	n, err := strconv.Atoi(os.Args[3])
+	n, err := strconv.Atoi(os.Args[4])
 	if err != nil {
 		panic(err)
 	}
-	src, err := io.ReadAll(os.Stdin)
+	outputSize, err := strconv.Atoi(os.Args[6])
 	if err != nil {
 		panic(err)
 	}
-	dst := bytes.NewBuffer(make([]byte, 0, len(src)*2+1024))
+	input, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		panic(err)
+	}
+
+	if mode == "encode" {
+		dst := bytes.NewBuffer(make([]byte, 0, len(input)*2+1024))
+		for i := 0; i < n; i++ {
+			dst.Reset()
+			start := time.Now()
+			var w io.WriteCloser
+			if name == "upstream" {
+				w = upstream.NewWriterLevel(dst, param)
+			} else {
+				w = native.NewWriterLevel(dst, param)
+			}
+			if _, err = w.Write(input); err != nil {
+				panic(err)
+			}
+			if err = w.Close(); err != nil {
+				panic(err)
+			}
+			fmt.Fprintln(os.Stderr, time.Since(start).Nanoseconds())
+		}
+		if _, err = os.Stdout.Write(dst.Bytes()); err != nil {
+			panic(err)
+		}
+		return
+	}
+
+	dst := make([]byte, outputSize)
+	var result []byte
 	for i := 0; i < n; i++ {
-		dst.Reset()
 		start := time.Now()
-		var w io.WriteCloser
-		if os.Args[1] == "upstream" {
-			w = upstream.NewWriterLevel(dst, q)
-		} else {
-			w = native.NewWriterLevel(dst, q)
-		}
-		if _, err = w.Write(src); err != nil {
-			panic(err)
-		}
-		if err = w.Close(); err != nil {
-			panic(err)
+		switch name {
+		case "upstream":
+			if _, err = io.ReadFull(upstream.NewReader(bytes.NewReader(input)), dst); err != nil {
+				panic(err)
+			}
+			result = dst
+		case "baseline-stream", "native-stream":
+			if _, err = io.ReadFull(native.NewReader(bytes.NewReader(input)), dst); err != nil {
+				panic(err)
+			}
+			result = dst
+		default:
+			result, err = native.Decode(dst[:0], input)
+			if err != nil {
+				panic(err)
+			}
+			if len(result) != outputSize {
+				panic("decoded size mismatch")
+			}
 		}
 		fmt.Fprintln(os.Stderr, time.Since(start).Nanoseconds())
 	}
-	if _, err = os.Stdout.Write(dst.Bytes()); err != nil {
+	if _, err = os.Stdout.Write(result); err != nil {
 		panic(err)
 	}
 }
