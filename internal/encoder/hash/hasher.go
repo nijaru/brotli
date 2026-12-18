@@ -54,6 +54,9 @@ type SearchResult struct {
 	Distance       uint
 	Score          uint
 	Len_code_delta int
+	// Lookahead marks the parser's one-byte delay probe, which spends
+	// fewer long-row candidates than the main match search.
+	Lookahead bool
 }
 
 const (

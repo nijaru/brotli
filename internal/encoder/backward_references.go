@@ -140,7 +140,7 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 		}
 
 		for delay := 0; delay < 4 && pos+keyLen < end; delay++ {
-			*ahead = SearchResult{Score: minScore}
+			*ahead = SearchResult{Score: minScore, Lookahead: true}
 			if p.Quality < MinQualityForExtensiveReferenceSearch {
 				ahead.Len = min(current.Len-1, end-pos-1)
 			}
