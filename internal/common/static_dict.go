@@ -36,11 +36,6 @@ func addMatch(distance uint, len uint, len_code uint, matches []uint32) {
 	}
 }
 
-func dictMatchLength(dict *Dictionary, data []byte, id uint, len uint, maxlen uint) uint {
-	var offset uint = uint(dict.Offsets_by_length[len]) + len*id
-	return FindMatchLengthWithLimit(dict.Data[offset:], data, min(uint(len), maxlen))
-}
-
 func isMatch(d *Dictionary, w DictWord, data []byte, max_length uint) bool {
 	if uint(w.Len) > max_length {
 		return false
@@ -96,7 +91,8 @@ func FindAllStaticDictionaryMatches(
 			end = !(w.Len&0x80 == 0)
 			w.Len = byte(l)
 			if w.Transform == 0 {
-				var matchlen uint = dictMatchLength(d.Words, data, id, l, max_length)
+				var offset uint = uint(d.Words.Offsets_by_length[l]) + l*id
+				var matchlen uint = FindMatchLengthWithLimit(d.Words.Data[offset:], data, min(l, max_length))
 				var minlen uint
 				var maxlen uint
 				var len uint
