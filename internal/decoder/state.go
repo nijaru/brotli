@@ -105,6 +105,7 @@ type Reader struct {
 	distContextMap   []byte
 	blockTypeTrees   []common.HuffmanCode
 	blockLenTrees    []common.HuffmanCode
+	ringBufferPooled *pooledRingBuffer
 	fastDist         []fastDistEntry
 	literalHGroup    common.HuffmanTreeGroup
 	insertCopyHGroup common.HuffmanTreeGroup

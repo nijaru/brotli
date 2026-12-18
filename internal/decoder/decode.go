@@ -1394,9 +1394,26 @@ func ensureRingBuffer(s *Reader) {
 	if cap(s.ringbuffer) >= spaceNeeded {
 		s.ringbuffer = s.ringbuffer[:spaceNeeded]
 	} else {
-		next := make([]byte, spaceNeeded)
+		var next []byte
+		var pooled *pooledRingBuffer
+		if v := ringBufferPool.Get(); v != nil {
+			p := v.(*pooledRingBuffer)
+			if cap(p.buf) >= spaceNeeded {
+				next = p.buf[:spaceNeeded]
+				pooled = p
+			}
+		}
+		if next == nil {
+			next = make([]byte, spaceNeeded)
+			pooled = &pooledRingBuffer{buf: next}
+		}
 		copy(next, s.ringbuffer[:s.pos])
+		if old := s.ringBufferPooled; old != nil && cap(s.ringbuffer) > 0 && cap(s.ringbuffer) <= maxPooledRingBuffer {
+			old.buf = s.ringbuffer[:cap(s.ringbuffer)]
+			ringBufferPool.Put(old)
+		}
 		s.ringbuffer = next
+		s.ringBufferPooled = pooled
 	}
 
 	s.ringbufferSize = s.new_ringbufferSize
@@ -2799,6 +2816,9 @@ func (s *Reader) decodeMember(out *output) int {
 				if result != decoderSuccess {
 					break
 				}
+			}
+			if !out.block {
+				releaseStreamRing(s)
 			}
 
 			return saveErrorCode(s, result)

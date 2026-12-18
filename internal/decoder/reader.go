@@ -3,6 +3,7 @@ package decoder
 import (
 	"errors"
 	"io"
+	"sync"
 
 	"github.com/nijaru/brotli/internal/common"
 )
@@ -22,6 +23,40 @@ var ErrWindowBitsLimitExceeded = errors.New("brotli: window bits limit exceeded"
 var ErrOutputLimitExceeded = errors.New("brotli: output limit exceeded")
 
 const readBufSize = 32 * 1024
+
+const maxPooledRingBuffer = 2 << 20
+
+// Streaming decoders release their history at stream completion; reusing
+// the allocation avoids a fresh multi-megabyte heap cycle per stream.
+// Decoding only reads history bytes already written in the current stream,
+// so recycled buffers do not need to be cleared. Large windows stay
+// unpooled to avoid retaining excessive memory.
+type pooledRingBuffer struct {
+	buf []byte
+}
+
+var ringBufferPool sync.Pool
+
+func releaseStreamRing(s *Reader) {
+	rb := s.ringbuffer
+	if rb == nil {
+		return
+	}
+	pooled := s.ringBufferPooled
+	s.ringbuffer = nil
+	s.ringbufferEnd = nil
+	s.ringBufferPooled = nil
+	s.ringbufferSize = 0
+	s.ringbufferMask = 0
+	s.new_ringbufferSize = 0
+	s.pos = 0
+	s.rbRoundtrips = 0
+	s.partialPosOut = 0
+	if pooled != nil && cap(rb) > 0 && cap(rb) <= maxPooledRingBuffer {
+		pooled.buf = rb[:cap(rb)]
+		ringBufferPool.Put(pooled)
+	}
+}
 
 // NewReader creates a new Reader reading the given reader.
 func NewReader(src io.Reader) *Reader {
