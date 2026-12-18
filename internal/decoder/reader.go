@@ -24,7 +24,11 @@ var ErrOutputLimitExceeded = errors.New("brotli: output limit exceeded")
 
 const readBufSize = 32 * 1024
 
-const maxPooledRingBuffer = 2 << 20
+const maxPooledRingBuffer = (2 << 20) + int(kRingBufferWriteAheadSlack)
+
+func poolableRingBuffer(size int) bool {
+	return size > 0 && size <= maxPooledRingBuffer
+}
 
 // Streaming decoders release their history at stream completion; reusing
 // the allocation avoids a fresh multi-megabyte heap cycle per stream.
@@ -52,7 +56,7 @@ func releaseStreamRing(s *Reader) {
 	s.pos = 0
 	s.rbRoundtrips = 0
 	s.partialPosOut = 0
-	if pooled != nil && cap(rb) > 0 && cap(rb) <= maxPooledRingBuffer {
+	if pooled != nil && poolableRingBuffer(cap(rb)) {
 		pooled.buf = rb[:cap(rb)]
 		ringBufferPool.Put(pooled)
 	}
