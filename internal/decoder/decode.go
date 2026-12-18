@@ -2800,6 +2800,12 @@ func (s *Reader) decodeMember(out *output) int {
 			stateCommandInner,
 			stateCommandPostDecodeLiterals,
 			stateCommandPostWrapCopy:
+			if s.state == stateCommandBegin {
+				if handledResult, ok := processCommandsDirect(s); ok {
+					result = handledResult
+					break
+				}
+			}
 			result = processCommands(s)
 
 			if result == decoderNeedsMoreInput {
