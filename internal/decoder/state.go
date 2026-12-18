@@ -150,6 +150,7 @@ type memberState struct {
 	distancePostfixMask       int
 	numDistHtrees             uint32
 	literalHtree              []common.HuffmanCode
+	literalContextTables      [64][]common.HuffmanCode
 	distHtreeIndex            byte
 	repeatCodeLen             uint32
 	prevCodeLen               uint32

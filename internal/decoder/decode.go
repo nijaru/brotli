@@ -1275,6 +1275,12 @@ func prepareLiteralDecoding(s *Reader) {
 	trivial = uint(s.trivialLiteralContexts[block_type>>5])
 	s.trivialLiteralContext = int((trivial >> (block_type & 31)) & 1)
 	s.literalHtree = []common.HuffmanCode(s.literalHGroup.HTrees[s.contextMapSlice[0]])
+	if s.trivialLiteralContext == 0 {
+		htrees := s.literalHGroup.HTrees
+		for i := range s.literalContextTables {
+			s.literalContextTables[i] = htrees[s.contextMapSlice[i]]
+		}
+	}
 	context_mode = s.contextModes[block_type] & 3
 	s.contextLookup = common.GetContextLUT(int(context_mode))
 }
@@ -1419,7 +1425,7 @@ func ensureRingBuffer(s *Reader) {
 			pooled = &pooledRingBuffer{buf: next}
 		}
 		copy(next, s.ringbuffer[:s.pos])
-		if old := s.ringBufferPooled; old != nil && cap(s.ringbuffer) > 0 && cap(s.ringbuffer) <= maxPooledRingBuffer {
+		if old := s.ringBufferPooled; old != nil && poolableRingBuffer(cap(s.ringbuffer)) {
 			old.buf = s.ringbuffer[:cap(s.ringbuffer)]
 			ringBufferPool.Put(old)
 		}
@@ -1861,7 +1867,7 @@ func (s *Reader) literalTable(p1, p2 byte) []common.HuffmanCode {
 		return s.literalHtree
 	}
 	ctx := common.GetContext(p1, p2, s.contextLookup)
-	return s.literalHGroup.HTrees[s.contextMapSlice[ctx]]
+	return s.literalContextTables[ctx]
 }
 
 func processCommandsInternal(safe int, s *Reader) int {
