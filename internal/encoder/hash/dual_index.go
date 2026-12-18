@@ -85,14 +85,18 @@ func (h *dualIndex[P, N, F]) keys(data []byte) (uint32, uint32) {
 // Only the newest short prefix gates the full search. Still index the
 // eight-byte context: a later copy can start inside this run.
 func (h *dualIndex[P, N, F]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
+	nearShift, farShift := 32-h.bits, 63-h.bits
 	for ; pos < end; pos++ {
 		cur := data[pos&mask:]
-		a, b := h.keys(cur)
+		word := binary.LittleEndian.Uint64(cur)
+		prefix := uint32(word)
+		a := prefix * KHashMul32 >> nearShift
+		b := uint32(word * kHashMul64Long >> farShift)
 		count := h.near.counts[a]
 		row := &h.near.positions[a]
 		if count != 0 {
 			prev := uint((*row)[(count-1)&uint32(len(*row)-1)])
-			if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == binary.LittleEndian.Uint32(cur) {
+			if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == prefix {
 				break
 			}
 		}
@@ -114,8 +118,11 @@ func (h *dualIndex[P, N, F]) Store(data []byte, mask, pos uint) {
 }
 
 func (h *dualIndex[P, N, F]) StoreRange(data []byte, mask, start, end uint) {
+	nearShift, farShift := 32-h.bits, 63-h.bits
 	for i := start; i < end; i++ {
-		a, b := h.keys(data[i&mask:])
+		word := binary.LittleEndian.Uint64(data[i&mask:])
+		a := uint32(word) * KHashMul32 >> nearShift
+		b := uint32(word * kHashMul64Long >> farShift)
 		ncount := h.near.counts[a]
 		nrow := &h.near.positions[a]
 		(*nrow)[ncount&uint32(len(*nrow)-1)] = P(i)
