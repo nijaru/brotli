@@ -2801,7 +2801,7 @@ func (s *Reader) decodeMember(out *output) int {
 			stateCommandPostDecodeLiterals,
 			stateCommandPostWrapCopy:
 			if s.state == stateCommandBegin {
-				if handledResult, ok := processCommandsDirect(s); ok {
+				if handledResult, ok := processCommandsFast(s); ok {
 					result = handledResult
 					break
 				}

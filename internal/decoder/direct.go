@@ -46,18 +46,26 @@ func resolveDirectShortDistance(code, idx int, rb *[4]int) (int, int, int) {
 	return distance, idx, 0
 }
 
-// processCommandsDirect decodes a complete direct linear-history block without
-// the generic resumable state machine. It returns handled=false after syncing
-// state when the generic decoder should take over.
-func processCommandsDirect(s *Reader) (int, bool) {
+// processCommandsFast decodes direct block history and linear streaming ring
+// segments without the generic resumable state machine. It returns handled=false
+// after syncing state when the generic decoder should take over.
+func processCommandsFast(s *Reader) (int, bool) {
 	rSize := s.ringbufferSize
 	ring := s.ringbuffer
-	if s.state != stateCommandBegin || rSize <= 0 || len(ring) != rSize ||
-		s.pos != 0 || s.metaBlockRemainingLen != rSize ||
+	pos := s.pos
+	if s.state != stateCommandBegin || rSize <= 0 || pos < 0 || pos >= rSize ||
+		s.metaBlockRemainingLen <= 0 ||
+		s.metaBlockRemainingLen > rSize-pos ||
 		s.numBlockTypes[0] == 0 || s.numBlockTypes[1] == 0 || s.numBlockTypes[2] == 0 {
 		return 0, false
 	}
-	pos := 0
+	direct := len(ring) == rSize && pos == 0 && s.metaBlockRemainingLen == rSize
+	linear := len(ring) >= rSize+int(kRingBufferWriteAheadSlack) &&
+		pos+s.metaBlockRemainingLen < rSize &&
+		s.rbRoundtrips == 0 && s.shouldWrapRingbuffer == 0
+	if !direct && !linear {
+		return 0, false
+	}
 	remaining := s.metaBlockRemainingLen
 	val := s.br.Val
 	bitPos := s.br.BitPos
