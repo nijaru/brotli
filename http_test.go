@@ -319,7 +319,8 @@ func BenchmarkHTTPResponseCompression(b *testing.B) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Accept-Encoding", "br")
 
-	for b.Loop() {
+	b.ResetTimer()
+	for range b.N {
 		rec := httptest.NewRecorder()
 		w := HTTPCompressorWithLevel(rec, req, DefaultCompression)
 		w.Write(input)
@@ -344,7 +345,8 @@ func BenchmarkHTTPCompressorWithErrorVary(b *testing.B) {
 				rec.Header().Add("Vary", value)
 			}
 			b.ReportAllocs()
-			for b.Loop() {
+			b.ResetTimer()
+			for range b.N {
 				w, err := HTTPCompressorWithError(rec, req, DefaultCompression)
 				if err != nil {
 					b.Fatal(err)
@@ -362,7 +364,8 @@ func BenchmarkHTTPResponseCompressionNoPool(b *testing.B) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Accept-Encoding", "br")
 
-	for b.Loop() {
+	b.ResetTimer()
+	for range b.N {
 		rec := httptest.NewRecorder()
 		rec.Header().Set("Content-Encoding", "br")
 		w := NewWriterLevel(rec, DefaultCompression)

@@ -139,7 +139,7 @@ func BenchmarkPoolUsage(b *testing.B) {
 	rp := NewReaderPool()
 
 	b.ResetTimer()
-	for b.Loop() {
+	for range b.N {
 		var buf bytes.Buffer
 		w := wp.Get(&buf)
 		w.Write(input)
@@ -156,7 +156,7 @@ func BenchmarkGlobalPoolUsage(b *testing.B) {
 	input := []byte("Benchmark data for pool-based compression. Let's make it relatively short.")
 
 	b.ResetTimer()
-	for b.Loop() {
+	for range b.N {
 		var buf bytes.Buffer
 		w := GetWriter(&buf)
 		w.Write(input)
@@ -173,7 +173,7 @@ func BenchmarkNoPoolUsage(b *testing.B) {
 	input := []byte("Benchmark data for pool-based compression. Let's make it relatively short.")
 
 	b.ResetTimer()
-	for b.Loop() {
+	for range b.N {
 		var buf bytes.Buffer
 		w := NewWriterLevel(&buf, DefaultCompression)
 		w.Write(input)
@@ -202,7 +202,8 @@ func BenchmarkWriterLifecycle(b *testing.B) {
 			b.Run(fmt.Sprintf("Q%d/%s/new", level, payload.name), func(b *testing.B) {
 				b.ReportAllocs()
 				b.SetBytes(int64(len(input)))
-				for b.Loop() {
+				b.ResetTimer()
+				for range b.N {
 					w := NewWriterLevel(io.Discard, level)
 					benchmarkWriteClose(b, w, input)
 				}
@@ -217,7 +218,7 @@ func BenchmarkWriterLifecycle(b *testing.B) {
 				b.ReportAllocs()
 				b.SetBytes(int64(len(input)))
 				b.ResetTimer()
-				for b.Loop() {
+				for range b.N {
 					w := wp.Get(io.Discard)
 					benchmarkWriteClose(b, w, input)
 					wp.Put(w)
@@ -231,7 +232,7 @@ func BenchmarkWriterLifecycle(b *testing.B) {
 				b.ReportAllocs()
 				b.SetBytes(int64(len(input)))
 				b.ResetTimer()
-				for b.Loop() {
+				for range b.N {
 					w.Reset(io.Discard)
 					benchmarkWriteClose(b, w, input)
 				}

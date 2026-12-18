@@ -76,7 +76,7 @@ func BenchmarkFindMatchLength(b *testing.B) {
 
 			b.SetBytes(int64(size))
 			b.ResetTimer()
-			for b.Loop() {
+			for range b.N {
 				_ = FindMatchLengthWithLimit(s1, s2, uint(size))
 			}
 		})
@@ -89,7 +89,7 @@ func BenchmarkFindMatchLength(b *testing.B) {
 
 			b.SetBytes(int64(size))
 			b.ResetTimer()
-			for b.Loop() {
+			for range b.N {
 				_ = FindMatchLengthWithLimit(s1, s2, uint(size))
 			}
 		})
@@ -102,7 +102,7 @@ func BenchmarkFindMatchLength(b *testing.B) {
 
 			b.SetBytes(int64(size))
 			b.ResetTimer()
-			for b.Loop() {
+			for range b.N {
 				_ = FindMatchLengthWithLimit(s1, s2, uint(size))
 			}
 		})

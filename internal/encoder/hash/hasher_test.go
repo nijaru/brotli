@@ -162,8 +162,7 @@ func BenchmarkStoreRangeH5(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(int64(len(data) - 64))
 	b.ResetTimer()
-
-	for b.Loop() {
+	for range b.N {
 		h.StoreRange(data, mask, 0, uint(len(data)-64))
 	}
 }
@@ -188,8 +187,7 @@ func BenchmarkStoreRangeH6(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(int64(len(data) - 64))
 	b.ResetTimer()
-
-	for b.Loop() {
+	for range b.N {
 		h.StoreRange(data, mask, 0, uint(len(data)-64))
 	}
 }
@@ -221,8 +219,7 @@ func BenchmarkStoreRangeForgetful(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(int64(len(data) - 64))
 	b.ResetTimer()
-
-	for b.Loop() {
+	for range b.N {
 		h.StoreRange(data, mask, 0, uint(len(data)-64))
 	}
 }

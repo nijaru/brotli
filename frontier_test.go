@@ -58,7 +58,8 @@ func benchmarkWriter(b *testing.B, src []byte, w interface {
 		}
 	}
 	encode() // Allocate reusable state before timing steady-state compression.
-	for b.Loop() {
+	b.ResetTimer()
+	for range b.N {
 		encode()
 	}
 	b.ReportMetric(float64(size), "compressed-B/op")
@@ -127,7 +128,8 @@ func BenchmarkDecodeFrontier(b *testing.B) {
 						}
 						b.SetBytes(int64(len(src)))
 						b.ReportAllocs()
-						for b.Loop() {
+						b.ResetTimer()
+						for range b.N {
 							decode()
 						}
 					})
