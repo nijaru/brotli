@@ -1651,6 +1651,11 @@ type commandEntry struct {
 	depth, copyShift, total byte
 }
 
+type fastDistEntry struct {
+	value                  uint32
+	depth, extraBits, kind byte
+}
+
 func (s *Reader) setCommandTree(table []common.HuffmanCode) {
 	s.htreeCommand = table
 	for i := range s.fastCmd {
@@ -1681,6 +1686,46 @@ func (s *Reader) setCommandTree(table []common.HuffmanCode) {
 		cmd := common.CommandPrefixes[e.Value]
 		copyShift := depth + uint32(cmd.InsertLenExtraBits)
 		s.fastCmd[i] = commandEntry{cmd, byte(depth), byte(copyShift), byte(copyShift + uint32(cmd.CopyLenExtraBits))}
+	}
+}
+
+// Prepare root-table entries for distance decoding. Fall back to the
+// general lookup for long codes, huge extra-bit fields, or tiny metablocks.
+func prepareDistanceFast(s *Reader) {
+	trees := int(s.numDistHtrees)
+	needed := trees << 8
+	remainingInput := int(s.br.InputLen - s.br.BytePos)
+	if trees == 0 || needed*4 > remainingInput {
+		s.fastDist = nil
+		return
+	}
+	if cap(s.fastDist) >= needed {
+		s.fastDist = s.fastDist[:needed]
+	} else {
+		s.fastDist = make([]fastDistEntry, needed)
+	}
+	for t := 0; t < trees; t++ {
+		tree := s.distanceHGroup.HTrees[t]
+		entries := s.fastDist[t<<8 : (t+1)<<8]
+		for i := range entries {
+			var e fastDistEntry
+			if i < len(tree) {
+				code := tree[i]
+				depth := code.Bits
+				if depth != 0 && depth <= huffmanTableBits {
+					symbol := int(code.Value)
+					if symbol < common.NumDistanceShortCodes {
+						e = fastDistEntry{value: uint32(symbol), depth: depth, kind: 1}
+					} else {
+						base, extra := s.distancePrefix(symbol)
+						if extra <= 17 {
+							e = fastDistEntry{value: uint32(base), depth: depth, extraBits: byte(extra), kind: 2}
+						}
+					}
+				}
+			}
+			entries[i] = e
+		}
 	}
 }
 
@@ -2011,24 +2056,45 @@ CommandPostDecodeLiterals:
 			}
 		} else {
 			bits := br.Get16BitsUnmasked()
-			symbol, depth := lookupSymbol(bits, s.distanceHGroup.HTrees[s.distHtreeIndex])
-			br.DropBits(uint32(depth))
-			s.blockLength[2]--
-			s.distanceContext = 0
-			if symbol < common.NumDistanceShortCodes {
-				s.distanceCode = int(symbol)
-				takeDistanceFromRingBuffer(s)
-			} else {
-				base, n := s.distancePrefix(int(symbol))
-				rest := bits >> depth
-				if n <= 17 {
-					br.DropBits(n)
-					rest &= (uint32(1) << n) - 1
-				} else {
-					rest = br.ReadBits(n)
+			if len(s.fastDist) != 0 {
+				e := &s.fastDist[int(s.distHtreeIndex)<<8|int(bits&huffmanTableMask)]
+				if e.kind != 0 {
+					br.DropBits(uint32(e.depth))
+					s.blockLength[2]--
+					s.distanceContext = 0
+					if e.kind == 1 {
+						s.distanceCode = int(e.value)
+						takeDistanceFromRingBuffer(s)
+					} else {
+						n := uint32(e.extraBits)
+						br.DropBits(n)
+						rest := (bits >> e.depth) & ((uint32(1) << n) - 1)
+						s.distanceCode = int(e.value) + (int(rest) << s.distancePostfixBits)
+					}
+					goto DistanceDecoded
 				}
-				s.distanceCode = base + (int(rest) << s.distancePostfixBits)
 			}
+			{
+				symbol, depth := lookupSymbol(bits, s.distanceHGroup.HTrees[s.distHtreeIndex])
+				br.DropBits(uint32(depth))
+				s.blockLength[2]--
+				s.distanceContext = 0
+				if symbol < common.NumDistanceShortCodes {
+					s.distanceCode = int(symbol)
+					takeDistanceFromRingBuffer(s)
+				} else {
+					base, n := s.distancePrefix(int(symbol))
+					rest := bits >> depth
+					if n <= 17 {
+						br.DropBits(n)
+						rest &= (uint32(1) << n) - 1
+					} else {
+						rest = br.ReadBits(n)
+					}
+					s.distanceCode = base + (int(rest) << s.distancePostfixBits)
+				}
+			}
+		DistanceDecoded:
 		}
 	}
 
@@ -2651,6 +2717,7 @@ func (s *Reader) decodeMember(out *output) int {
 				prepareLiteralDecoding(s)
 				s.dist_contextMapSlice = s.distContextMap
 				s.setCommandTree(s.insertCopyHGroup.HTrees[0])
+				prepareDistanceFast(s)
 				out.prepareHistory(s)
 
 				s.state = stateCommandBegin

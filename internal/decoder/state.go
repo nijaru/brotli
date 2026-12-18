@@ -132,6 +132,7 @@ type memberState struct {
 	ringbufferEnd             []byte
 	htreeCommand              []common.HuffmanCode
 	fastCmd                   [1024]commandEntry
+	fastDist                  []fastDistEntry
 	contextLookup             []byte
 	contextMapSlice           []byte
 	dist_contextMapSlice      []byte
