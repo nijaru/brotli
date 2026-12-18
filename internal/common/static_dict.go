@@ -14,7 +14,7 @@ import (
 
 const MaxStaticDictionaryMatchLen = 37
 
-const KInvalidMatch uint32 = 0xFFFFFFF
+const KInvalidMatch uint32 = 0
 
 const (
 	kDictNumBits          = 15
@@ -31,7 +31,7 @@ func hash(data []byte) uint32 {
 
 func addMatch(distance uint, len uint, len_code uint, matches []uint32) {
 	var match uint32 = uint32(distance<<5) + uint32(len_code)
-	if match < matches[len] {
+	if old := matches[len]; old == KInvalidMatch || match < old {
 		matches[len] = match
 	}
 }

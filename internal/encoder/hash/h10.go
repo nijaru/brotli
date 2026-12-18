@@ -160,9 +160,6 @@ func (h *H10) FindMatches(data []byte, mask, pos, limit, back uint, params *comm
 		return uint(n)
 	}
 	var words [common.MaxStaticDictionaryMatchLen + 1]uint32
-	for i := first; i <= last; i++ {
-		words[i] = common.KInvalidMatch
-	}
 	if common.FindAllStaticDictionaryMatches(&params.Dictionary, data[pos&mask:], first, limit, words[:]) {
 		for length := first; length <= last; length++ {
 			id := words[length]
