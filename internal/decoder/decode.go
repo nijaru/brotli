@@ -1799,7 +1799,18 @@ CommandBegin:
 			goto saveStateAndReturn
 		}
 	} else {
-		readCommand(s, br, &i)
+		// Keep the dominant short-command path local to the command loop;
+		// long codes fall back to the out-of-line parser.
+		bits := br.Get16BitsUnmasked()
+		e := &s.fastCmd[byte(bits)]
+		if e.total == 0 || e.total > 32 {
+			readCommand(s, br, &i)
+		} else {
+			br.DropBits(uint32(e.total))
+			s.applyCommand(e.cmd,
+				(bits>>e.depth)&common.BitMask(uint32(e.cmd.InsertLenExtraBits)),
+				(bits>>e.copyShift)&common.BitMask(uint32(e.cmd.CopyLenExtraBits)), &i)
+		}
 	}
 
 	if i == 0 {
@@ -1917,7 +1928,25 @@ CommandPostDecodeLiterals:
 				goto saveStateAndReturn
 			}
 		} else {
-			readDistance(s, br)
+			bits := br.Get16BitsUnmasked()
+			symbol, depth := lookupSymbol(bits, s.distanceHGroup.HTrees[s.distHtreeIndex])
+			br.DropBits(uint32(depth))
+			s.blockLength[2]--
+			s.distanceContext = 0
+			if symbol < common.NumDistanceShortCodes {
+				s.distanceCode = int(symbol)
+				takeDistanceFromRingBuffer(s)
+			} else {
+				base, n := s.distancePrefix(int(symbol))
+				rest := bits >> depth
+				if n <= 17 {
+					br.DropBits(n)
+					rest &= common.BitMask(n)
+				} else {
+					rest = br.ReadBits(n)
+				}
+				s.distanceCode = base + (int(rest) << s.distancePostfixBits)
+			}
 		}
 	}
 
