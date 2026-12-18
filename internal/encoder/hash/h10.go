@@ -71,13 +71,13 @@ func comparePrefix(a, b []byte, matched, limit uint) (uint, bool) {
 // less than 128 bytes of lookahead the sort order isn't final: search
 // without mutating the tree and let the next block stitch the tail.
 func (h *H10) search(data []byte, mask, pos, limit, back uint, matches []BackwardMatch) (int, uint) {
+	if limit < 128 {
+		return h.searchNoInsert(data, mask, pos, limit, back, matches)
+	}
 	cur := data[pos&mask:]
 	key := binary.LittleEndian.Uint32(cur) * KHashMul32 >> (32 - 17)
 	prev := uint(h.roots[key])
-	insert := limit >= 128
-	if insert {
-		h.roots[key] = uint32(pos)
-	}
+	h.roots[key] = uint32(pos)
 	forest := h.forest
 	left := 2 * (pos & h.windowMask)
 	right := left + 1
@@ -97,29 +97,55 @@ func (h *H10) search(data []byte, mask, pos, limit, back uint, matches []Backwar
 		}
 		child := 2 * (prev & h.windowMask)
 		if length >= 128 || length == limit {
-			if insert {
-				forest[left], forest[right] = forest[child], forest[child+1]
-			}
+			forest[left], forest[right] = forest[child], forest[child+1]
 			return n, best
 		}
 		if greater {
 			lo = length
-			if insert {
-				forest[left] = uint32(prev)
-			}
+			forest[left] = uint32(prev)
 			left = child + 1
 			prev = uint(forest[left])
 		} else {
 			hi = length
-			if insert {
-				forest[right] = uint32(prev)
-			}
+			forest[right] = uint32(prev)
 			right = child
 			prev = uint(forest[right])
 		}
 	}
-	if insert {
-		forest[left], forest[right] = h.invalid, h.invalid
+	forest[left], forest[right] = h.invalid, h.invalid
+	return n, best
+}
+
+func (h *H10) searchNoInsert(data []byte, mask, pos, limit, back uint, matches []BackwardMatch) (int, uint) {
+	cur := data[pos&mask:]
+	key := binary.LittleEndian.Uint32(cur) * KHashMul32 >> (32 - 17)
+	prev := uint(h.roots[key])
+	forest := h.forest
+	var lo, hi uint
+	best := uint(1)
+	n := 0
+	for range 64 {
+		distance := pos - prev
+		if distance == 0 || distance > back {
+			break
+		}
+		length, greater := comparePrefix(cur, data[prev&mask:], min(lo, hi), limit)
+		if matches != nil && length > best {
+			best = length
+			initBackwardMatch(&matches[n], distance, length)
+			n++
+		}
+		child := 2 * (prev & h.windowMask)
+		if length >= 128 || length == limit {
+			return n, best
+		}
+		if greater {
+			lo = length
+			prev = uint(forest[child+1])
+		} else {
+			hi = length
+			prev = uint(forest[child])
+		}
 	}
 	return n, best
 }
