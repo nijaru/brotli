@@ -1739,6 +1739,7 @@ func processCommandsInternal(safe int, s *Reader) int {
 	ringbuffer := s.ringbuffer
 	rSize := s.ringbufferSize
 	mask := s.ringbufferMask
+	remaining := s.metaBlockRemainingLen
 
 	if rSize > 0 {
 		if len(ringbuffer) < rSize || mask >= rSize || pos < 0 || pos > rSize ||
@@ -1804,13 +1805,13 @@ CommandBegin:
 		// long codes fall back to the out-of-line parser.
 		bits := br.Get16BitsUnmasked()
 		e := &s.fastCmd[byte(bits)]
-		if e.total == 0 || e.total > 32 {
+		if uint32(e.total)-1 >= 32 {
 			readCommand(s, br, &i)
 		} else {
 			br.DropBits(uint32(e.total))
 			s.applyCommand(e.cmd,
-				(bits>>e.depth)&common.BitMask(uint32(e.cmd.InsertLenExtraBits)),
-				(bits>>e.copyShift)&common.BitMask(uint32(e.cmd.CopyLenExtraBits)), &i)
+				(bits>>e.depth)&((uint32(1)<<e.cmd.InsertLenExtraBits)-1),
+				(bits>>e.copyShift)&((uint32(1)<<e.cmd.CopyLenExtraBits)-1), &i)
 		}
 	}
 
@@ -1818,7 +1819,7 @@ CommandBegin:
 		goto CommandPostDecodeLiterals
 	}
 
-	s.metaBlockRemainingLen -= i
+	remaining -= i
 
 CommandInner:
 	{
@@ -1902,7 +1903,7 @@ CommandInner:
 			}
 		}
 	}
-	if s.metaBlockRemainingLen <= 0 {
+	if remaining <= 0 {
 		s.state = stateMetablockDone
 		goto saveStateAndReturn
 	}
@@ -1950,7 +1951,7 @@ CommandPostDecodeLiterals:
 				rest := bits >> depth
 				if n <= 17 {
 					br.DropBits(n)
-					rest &= common.BitMask(n)
+					rest &= (uint32(1) << n) - 1
 				} else {
 					rest = br.ReadBits(n)
 				}
@@ -2007,7 +2008,7 @@ CommandPostDecodeLiterals:
 				}
 
 				pos += int(len)
-				s.metaBlockRemainingLen -= int(len)
+				remaining -= int(len)
 				if pos >= rSize {
 					s.state = stateCommandPostWrite1
 					goto saveStateAndReturn
@@ -2025,7 +2026,7 @@ CommandPostDecodeLiterals:
 		}
 		s.distRb[s.distRbIdx&3] = distance
 		s.distRbIdx++
-		s.metaBlockRemainingLen -= i
+		remaining -= i
 
 		// Linear history has no write-ahead space. Use exact copies near
 		// its end, and fixed-width loads and stores everywhere else.
@@ -2046,7 +2047,7 @@ CommandPostDecodeLiterals:
 	}
 
 CommandDone:
-	if s.metaBlockRemainingLen <= 0 {
+	if remaining <= 0 {
 		s.state = stateMetablockDone
 		goto saveStateAndReturn
 	}
@@ -2066,6 +2067,7 @@ CommandPostWrapCopy:
 	}
 
 saveStateAndReturn:
+	s.metaBlockRemainingLen = remaining
 	s.pos = pos
 	s.loopCounter = i
 	return result
