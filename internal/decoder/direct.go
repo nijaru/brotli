@@ -53,7 +53,8 @@ func processCommandsFast(s *Reader) (int, bool) {
 	rSize := s.ringbufferSize
 	ring := s.ringbuffer
 	pos := s.pos
-	if s.state != stateCommandBegin || rSize <= 0 || pos < 0 || pos >= rSize ||
+	if (s.state != stateCommandBegin && s.state != stateCommandInner && s.state != stateCommandPostDecodeLiterals) ||
+		rSize <= 0 || pos < 0 || pos >= rSize ||
 		s.metaBlockRemainingLen <= 0 ||
 		s.metaBlockRemainingLen > rSize-pos ||
 		s.numBlockTypes[0] == 0 || s.numBlockTypes[1] == 0 || s.numBlockTypes[2] == 0 {
@@ -91,26 +92,34 @@ func processCommandsFast(s *Reader) (int, bool) {
 	distRbIdx := s.distRbIdx
 	maxDistance := s.maxDistance
 	var i int
-	for {
-		if inputLen-bytePos < 28 {
-			saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-			s.state = stateCommandBegin
-			s.loopCounter = 0
-			return 0, false
+	if s.state == stateCommandInner {
+		i = s.loopCounter
+		goto CommandInner
+	}
+	if s.state == stateCommandPostDecodeLiterals {
+		goto PostLiterals
+	}
+CommandBegin:
+	if inputLen-bytePos < 28 {
+		saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+			distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+		s.state = stateCommandBegin
+		s.loopCounter = 0
+		return 0, false
+	}
+	if cmdBlocks && blockLen1 == 0 {
+		saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+			distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+		result := s.switchBlock(0, 1)
+		if result != decoderSuccess {
+			return result, true
 		}
-		if cmdBlocks && blockLen1 == 0 {
-			saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-			result := s.switchBlock(0, 1)
-			if result != decoderSuccess {
-				return result, true
-			}
-			val = s.br.Val
-			bitPos = s.br.BitPos
-			bytePos = s.br.BytePos
-			blockLen1 = s.blockLength[1]
-		}
+		val = s.br.Val
+		bitPos = s.br.BitPos
+		bytePos = s.br.BytePos
+		blockLen1 = s.blockLength[1]
+	}
+	{
 		if bitPos >= 32 {
 			end := bytePos + 4
 			next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
@@ -162,351 +171,357 @@ func processCommandsFast(s *Reader) (int, bool) {
 			i = int(e.insertOffset) + int((bits>>(e.depth&31))&e.insertMask)
 			s.copyLength = int(e.copyOffset) + int((bits>>(e.copyShift&31))&e.copyMask)
 		}
-		if cmdBlocks {
-			blockLen1--
-		}
-		if i != 0 {
-			remaining -= i
-			trivial := s.trivialLiteralContext
-			var p1, p2 byte
-			if trivial == 0 {
-				if pos >= 2 {
-					p1, p2 = ring[pos-1], ring[pos-2]
-				} else if s.rbRoundtrips != 0 {
-					p1, p2 = ring[(pos-1)&s.ringbufferMask], ring[(pos-2)&s.ringbufferMask]
-				} else if pos == 1 {
-					p1 = ring[0]
-				}
+	}
+	if cmdBlocks {
+		blockLen1--
+	}
+	if i == 0 {
+		goto PostLiterals
+	}
+	remaining -= i
+CommandInner:
+	{
+		trivial := s.trivialLiteralContext
+		var p1, p2 byte
+		if trivial == 0 {
+			if pos >= 2 {
+				p1, p2 = ring[pos-1], ring[pos-2]
+			} else if s.rbRoundtrips != 0 {
+				p1, p2 = ring[(pos-1)&s.ringbufferMask], ring[(pos-2)&s.ringbufferMask]
+			} else if pos == 1 {
+				p1 = ring[0]
 			}
-			if i >= 2 {
-				end := pos + min(i, int(blockLen0), rSize-pos)
-				start := pos
-				if trivial != 0 {
-					table := s.literalHtree
-					for pos+1 < end && inputLen-bytePos >= 28 {
-						if bitPos >= 32 {
-							end := bytePos + 4
-							next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
-							val = (val >> 32) | (next << 32)
-							bitPos ^= 32
-							bytePos = end
-						}
-						bits := uint32(val >> (bitPos & 63))
-						v1, n1 := lookupSymbol(bits, table)
-						v2, n2 := lookupSymbol(bits>>n1, table)
-						used := n1 + n2
-						ring[pos], ring[pos+1] = byte(v1), byte(v2)
-						pos += 2
-						for pos < end && used <= 32-15 {
-							value, n := lookupSymbol(bits>>used, table)
-							used += n
-							ring[pos] = byte(value)
+		}
+		if i >= 2 {
+			end := pos + min(i, int(blockLen0), rSize-pos)
+			start := pos
+			if trivial != 0 {
+				table := s.literalHtree
+				for pos+1 < end && inputLen-bytePos >= 28 {
+					if bitPos >= 32 {
+						end := bytePos + 4
+						next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
+						val = (val >> 32) | (next << 32)
+						bitPos ^= 32
+						bytePos = end
+					}
+					bits := uint32(val >> (bitPos & 63))
+					v1, n1 := lookupSymbol(bits, table)
+					v2, n2 := lookupSymbol(bits>>n1, table)
+					used := n1 + n2
+					ring[pos], ring[pos+1] = byte(v1), byte(v2)
+					pos += 2
+					for pos < end && used <= 32-15 {
+						value, n := lookupSymbol(bits>>used, table)
+						used += n
+						ring[pos] = byte(value)
+						pos++
+					}
+					if used == 18 && pos < end {
+						entry := table[uint32(bits>>18)&huffmanTableMask]
+						if entry.Bits <= huffmanTableBits {
+							used += uint32(entry.Bits)
+							ring[pos] = byte(entry.Value)
 							pos++
 						}
-						if used == 18 && pos < end {
-							entry := table[uint32(bits>>18)&huffmanTableMask]
-							if entry.Bits <= huffmanTableBits {
-								used += uint32(entry.Bits)
-								ring[pos] = byte(entry.Value)
-								pos++
-							}
-						}
-						bitPos += used
 					}
-				} else {
-					for pos+1 < end && inputLen-bytePos >= 28 {
-						if bitPos >= 32 {
-							end := bytePos + 4
-							next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
-							val = (val >> 32) | (next << 32)
-							bitPos ^= 32
-							bytePos = end
-						}
-						bits := uint32(val >> (bitPos & 63))
-						v1, n1 := lookupSymbol(bits, s.literalTable(p1, p2))
-						v2, n2 := lookupSymbol(bits>>n1, s.literalTable(byte(v1), p1))
-						used := n1 + n2
-						p2, p1 = byte(v1), byte(v2)
-						ring[pos], ring[pos+1] = p2, p1
-						pos += 2
-						for pos < end && used <= 32-15 {
-							value, n := lookupSymbol(bits>>used, s.literalTable(p1, p2))
-							used += n
-							p2, p1 = p1, byte(value)
+					bitPos += used
+				}
+			} else {
+				for pos+1 < end && inputLen-bytePos >= 28 {
+					if bitPos >= 32 {
+						end := bytePos + 4
+						next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
+						val = (val >> 32) | (next << 32)
+						bitPos ^= 32
+						bytePos = end
+					}
+					bits := uint32(val >> (bitPos & 63))
+					v1, n1 := lookupSymbol(bits, s.literalTable(p1, p2))
+					v2, n2 := lookupSymbol(bits>>n1, s.literalTable(byte(v1), p1))
+					used := n1 + n2
+					p2, p1 = byte(v1), byte(v2)
+					ring[pos], ring[pos+1] = p2, p1
+					pos += 2
+					for pos < end && used <= 32-15 {
+						value, n := lookupSymbol(bits>>used, s.literalTable(p1, p2))
+						used += n
+						p2, p1 = p1, byte(value)
+						ring[pos] = p1
+						pos++
+					}
+					if used == 18 && pos < end {
+						entry := s.literalTable(p1, p2)[uint32(bits>>18)&huffmanTableMask]
+						if entry.Bits <= huffmanTableBits {
+							used += uint32(entry.Bits)
+							p2, p1 = p1, byte(entry.Value)
 							ring[pos] = p1
 							pos++
 						}
-						if used == 18 && pos < end {
-							entry := s.literalTable(p1, p2)[uint32(bits>>18)&huffmanTableMask]
-							if entry.Bits <= huffmanTableBits {
-								used += uint32(entry.Bits)
-								p2, p1 = p1, byte(entry.Value)
-								ring[pos] = p1
-								pos++
-							}
-						}
-						bitPos += used
 					}
-				}
-				i -= pos - start
-				blockLen0 -= uint32(pos - start)
-				if pos == rSize {
-					saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-						distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-					s.state = stateCommandInnerWrite
-					s.loopCounter = i
-					return decoderSuccess, true
+					bitPos += used
 				}
 			}
-			for i > 0 {
-				if inputLen-bytePos < 28 {
-					saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-						distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-					s.state = stateCommandInner
-					s.loopCounter = i
-					return 0, false
-				}
-				if blockLen0 == 0 {
-					saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-						distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-					result := s.switchBlock(0, 0)
-					if result != decoderSuccess {
-						return result, true
-					}
-					val = s.br.Val
-					bitPos = s.br.BitPos
-					bytePos = s.br.BytePos
-					blockLen0 = s.blockLength[0]
-					trivial = s.trivialLiteralContext
-					if trivial == 0 {
-						if pos >= 2 {
-							p1, p2 = ring[pos-1], ring[pos-2]
-						} else if s.rbRoundtrips != 0 {
-							p1, p2 = ring[(pos-1)&s.ringbufferMask], ring[(pos-2)&s.ringbufferMask]
-						} else if pos == 1 {
-							p1 = ring[0]
-						}
-					}
-					continue
-				}
-				if trivial != 0 {
-					table := s.literalHtree
-					if bitPos >= 32 {
-						end := bytePos + 4
-						next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
-						val = (val >> 32) | (next << 32)
-						bitPos ^= 32
-						bytePos = end
-					}
-					value, n := lookupSymbol(uint32(val>>(bitPos&63)), table)
-					bitPos += n
-					ring[pos] = byte(value)
-				} else {
-					table := s.literalTable(p1, p2)
-					if bitPos >= 32 {
-						end := bytePos + 4
-						next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
-						val = (val >> 32) | (next << 32)
-						bitPos ^= 32
-						bytePos = end
-					}
-					value, n := lookupSymbol(uint32(val>>(bitPos&63)), table)
-					bitPos += n
-					p2, p1 = p1, byte(value)
-					ring[pos] = p1
-				}
-				blockLen0--
-				i--
-				pos++
-				if pos == rSize {
-					saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-						distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-					s.state = stateCommandInnerWrite
-					s.loopCounter = i
-					return decoderSuccess, true
-				}
-			}
-			if remaining <= 0 {
+			i -= pos - start
+			blockLen0 -= uint32(pos - start)
+			if pos == rSize {
 				saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-				s.state = stateMetablockDone
+				s.state = stateCommandInnerWrite
 				s.loopCounter = i
 				return decoderSuccess, true
 			}
 		}
-		if distanceCode >= 0 {
-			if distanceCode != 0 {
-				distanceContext = 0
-			} else {
-				distanceContext = 1
-			}
-			distRbIdx--
-			distanceCode = distRb[distRbIdx&3]
-		} else {
-			if blockLen2 == 0 {
+		for i > 0 {
+			if inputLen-bytePos < 28 {
 				saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-				result := s.switchBlock(0, 2)
+				s.state = stateCommandInner
+				s.loopCounter = i
+				return 0, false
+			}
+			if blockLen0 == 0 {
+				saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+				result := s.switchBlock(0, 0)
 				if result != decoderSuccess {
 					return result, true
 				}
 				val = s.br.Val
 				bitPos = s.br.BitPos
 				bytePos = s.br.BytePos
-				blockLen2 = s.blockLength[2]
-			}
-			if bitPos >= 32 {
-				end := bytePos + 4
-				next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
-				val = (val >> 32) | (next << 32)
-				bitPos ^= 32
-				bytePos = end
-			}
-			bits := uint32(val >> (bitPos & 63))
-			if table := s.fastDistByContext[distanceContext&3]; table != nil {
-				e := &table[bits&huffmanTableMask]
-				if e.kind != 0 {
-					bitPos += uint32(e.depth)
-					blockLen2--
-					if e.kind == 1 {
-						distanceCode, distRbIdx, distanceContext = resolveDirectShortDistance(int(e.value), distRbIdx, &distRb)
-					} else {
-						n := uint32(e.extraBits)
-						bitPos += n
-						rest := (bits >> e.depth) & ((uint32(1) << n) - 1)
-						distanceCode = int(e.value) + (int(rest) << s.distancePostfixBits)
-						distanceContext = 0
+				blockLen0 = s.blockLength[0]
+				trivial = s.trivialLiteralContext
+				if trivial == 0 {
+					if pos >= 2 {
+						p1, p2 = ring[pos-1], ring[pos-2]
+					} else if s.rbRoundtrips != 0 {
+						p1, p2 = ring[(pos-1)&s.ringbufferMask], ring[(pos-2)&s.ringbufferMask]
+					} else if pos == 1 {
+						p1 = ring[0]
 					}
-					goto DistanceDecoded
 				}
+				continue
 			}
-			{
-				treeIndex := s.distHtreeByContext[distanceContext&3]
-				symbol, depth := lookupSymbol(bits, s.distanceHGroup.HTrees[treeIndex])
-				bitPos += uint32(depth)
+			if trivial != 0 {
+				table := s.literalHtree
+				if bitPos >= 32 {
+					end := bytePos + 4
+					next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
+					val = (val >> 32) | (next << 32)
+					bitPos ^= 32
+					bytePos = end
+				}
+				value, n := lookupSymbol(uint32(val>>(bitPos&63)), table)
+				bitPos += n
+				ring[pos] = byte(value)
+			} else {
+				table := s.literalTable(p1, p2)
+				if bitPos >= 32 {
+					end := bytePos + 4
+					next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
+					val = (val >> 32) | (next << 32)
+					bitPos ^= 32
+					bytePos = end
+				}
+				value, n := lookupSymbol(uint32(val>>(bitPos&63)), table)
+				bitPos += n
+				p2, p1 = p1, byte(value)
+				ring[pos] = p1
+			}
+			blockLen0--
+			i--
+			pos++
+			if pos == rSize {
+				saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+				s.state = stateCommandInnerWrite
+				s.loopCounter = i
+				return decoderSuccess, true
+			}
+		}
+	}
+	if remaining <= 0 {
+		saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+			distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+		s.state = stateMetablockDone
+		s.loopCounter = i
+		return decoderSuccess, true
+	}
+PostLiterals:
+	if distanceCode >= 0 {
+		if distanceCode != 0 {
+			distanceContext = 0
+		} else {
+			distanceContext = 1
+		}
+		distRbIdx--
+		distanceCode = distRb[distRbIdx&3]
+	} else {
+		if blockLen2 == 0 {
+			saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+			result := s.switchBlock(0, 2)
+			if result != decoderSuccess {
+				return result, true
+			}
+			val = s.br.Val
+			bitPos = s.br.BitPos
+			bytePos = s.br.BytePos
+			blockLen2 = s.blockLength[2]
+		}
+		if bitPos >= 32 {
+			end := bytePos + 4
+			next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
+			val = (val >> 32) | (next << 32)
+			bitPos ^= 32
+			bytePos = end
+		}
+		bits := uint32(val >> (bitPos & 63))
+		if table := s.fastDistByContext[distanceContext&3]; table != nil {
+			e := &table[bits&huffmanTableMask]
+			if e.kind != 0 {
+				bitPos += uint32(e.depth)
 				blockLen2--
-				if symbol < common.NumDistanceShortCodes {
-					distanceCode, distRbIdx, distanceContext = resolveDirectShortDistance(int(symbol), distRbIdx, &distRb)
+				if e.kind == 1 {
+					distanceCode, distRbIdx, distanceContext = resolveDirectShortDistance(int(e.value), distRbIdx, &distRb)
 				} else {
-					base, n := s.distancePrefix(int(symbol))
-					rest := bits >> depth
-					if n <= 17 {
-						bitPos += n
-						rest &= (uint32(1) << n) - 1
-					} else {
-						if bitPos >= 32 {
-							end := bytePos + 4
-							next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
-							val = (val >> 32) | (next << 32)
-							bitPos ^= 32
-							bytePos = end
-						}
-						rest = uint32(val>>(bitPos&63)) & common.BitMask(n)
-						bitPos += n
-					}
-					distanceCode = base + (int(rest) << s.distancePostfixBits)
+					n := uint32(e.extraBits)
+					bitPos += n
+					rest := (bits >> e.depth) & ((uint32(1) << n) - 1)
+					distanceCode = int(e.value) + (int(rest) << s.distancePostfixBits)
 					distanceContext = 0
 				}
+				goto DistanceDecoded
 			}
-		DistanceDecoded:
 		}
-		if maxDistance != s.maxBackwardDistance {
-			if pos < s.maxBackwardDistance {
-				maxDistance = pos
+		{
+			treeIndex := s.distHtreeByContext[distanceContext&3]
+			symbol, depth := lookupSymbol(bits, s.distanceHGroup.HTrees[treeIndex])
+			bitPos += uint32(depth)
+			blockLen2--
+			if symbol < common.NumDistanceShortCodes {
+				distanceCode, distRbIdx, distanceContext = resolveDirectShortDistance(int(symbol), distRbIdx, &distRb)
 			} else {
-				maxDistance = s.maxBackwardDistance
-			}
-		}
-		i = s.copyLength
-		if distanceCode > maxDistance {
-			if distanceCode > common.MaxAllowedDistance {
-				saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-				return decoderErrorFormatDistance, true
-			}
-			if i >= common.MinDictionaryWordLength && i <= common.MaxDictionaryWordLength {
-				address := distanceCode - maxDistance - 1
-				words := s.dictionary
-				trans := s.transforms
-				offset := int(s.dictionary.Offsets_by_length[i])
-				shift := uint32(s.dictionary.Size_bits_by_length[i])
-				maskVal := int(common.BitMask(shift))
-				wordIdx := address & maskVal
-				transformIdx := address >> shift
-				distRbIdx += distanceContext
-				offset += wordIdx * i
-				if words.Data == nil {
-					saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-						distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-					return decoderErrorDictionaryNotSet, true
-				}
-				if transformIdx < int(trans.Num_transforms) {
-					word := words.Data[offset:]
-					wordLen := i
-					if transformIdx == int(trans.CutOffTransforms[0]) {
-						copy(ring[pos:], word[:uint(wordLen)])
-					} else {
-						wordLen = transformWord(ring[pos:], word, wordLen, trans, transformIdx)
-					}
-					pos += wordLen
-					remaining -= wordLen
-					if pos >= rSize {
-						saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-							distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-						s.state = stateCommandPostWrite1
-						s.loopCounter = i
-						return decoderSuccess, true
-					}
+				base, n := s.distancePrefix(int(symbol))
+				rest := bits >> depth
+				if n <= 17 {
+					bitPos += n
+					rest &= (uint32(1) << n) - 1
 				} else {
-					saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-						distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-					return decoderErrorFormatTransform, true
+					if bitPos >= 32 {
+						end := bytePos + 4
+						next := uint64(binary.LittleEndian.Uint32(input[bytePos:end]))
+						val = (val >> 32) | (next << 32)
+						bitPos ^= 32
+						bytePos = end
+					}
+					rest = uint32(val>>(bitPos&63)) & common.BitMask(n)
+					bitPos += n
 				}
-			} else {
-				saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
-					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-				return decoderErrorFormatDictionary, true
+				distanceCode = base + (int(rest) << s.distancePostfixBits)
+				distanceContext = 0
 			}
+		}
+	DistanceDecoded:
+	}
+	if maxDistance != s.maxBackwardDistance {
+		if pos < s.maxBackwardDistance {
+			maxDistance = pos
 		} else {
-			distance := distanceCode
-			if distance <= 0 {
+			maxDistance = s.maxBackwardDistance
+		}
+	}
+	i = s.copyLength
+	if distanceCode > maxDistance {
+		if distanceCode > common.MaxAllowedDistance {
+			saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+			return decoderErrorFormatDistance, true
+		}
+		if i >= common.MinDictionaryWordLength && i <= common.MaxDictionaryWordLength {
+			address := distanceCode - maxDistance - 1
+			words := s.dictionary
+			trans := s.transforms
+			offset := int(s.dictionary.Offsets_by_length[i])
+			shift := uint32(s.dictionary.Size_bits_by_length[i])
+			maskVal := int(common.BitMask(shift))
+			wordIdx := address & maskVal
+			transformIdx := address >> shift
+			distRbIdx += distanceContext
+			offset += wordIdx * i
+			if words.Data == nil {
 				saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-				return decoderErrorFormatDistance, true
+				return decoderErrorDictionaryNotSet, true
 			}
-			distRb[distRbIdx&3] = distance
-			distRbIdx++
-			remaining -= i
-			if i > distance || distance > pos || pos+i >= rSize || pos+32 > len(ring) {
-				n := min(i, rSize-pos)
-				copyHistory(ring, pos, distance, n)
-				pos += n
-				i -= n
-				if pos == rSize && n != 0 {
+			if transformIdx < int(trans.Num_transforms) {
+				word := words.Data[offset:]
+				wordLen := i
+				if transformIdx == int(trans.CutOffTransforms[0]) {
+					copy(ring[pos:], word[:uint(wordLen)])
+				} else {
+					wordLen = transformWord(ring[pos:], word, wordLen, trans, transformIdx)
+				}
+				pos += wordLen
+				remaining -= wordLen
+				if pos >= rSize {
 					saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
 						distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-					s.state = stateCommandPostWrite2
+					s.state = stateCommandPostWrite1
 					s.loopCounter = i
 					return decoderSuccess, true
 				}
 			} else {
-				src := pos - distance
-				dst := ring[pos : pos+16]
-				from := ring[src : src+16]
-				binary.LittleEndian.PutUint64(dst, binary.LittleEndian.Uint64(from))
-				binary.LittleEndian.PutUint64(dst[8:], binary.LittleEndian.Uint64(from[8:]))
-				if i > 16 {
-					copy(ring[pos+16:], ring[src+16:src+max(i, 32)])
-				}
-				pos += i
+				saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+				return decoderErrorFormatTransform, true
 			}
-		}
-		if remaining <= 0 {
+		} else {
 			saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
 				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-			s.state = stateMetablockDone
-			s.loopCounter = i
-			return decoderSuccess, true
+			return decoderErrorFormatDictionary, true
+		}
+	} else {
+		distance := distanceCode
+		if distance <= 0 {
+			saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+			return decoderErrorFormatDistance, true
+		}
+		distRb[distRbIdx&3] = distance
+		distRbIdx++
+		remaining -= i
+		if i > distance || distance > pos || pos+i >= rSize || pos+32 > len(ring) {
+			n := min(i, rSize-pos)
+			copyHistory(ring, pos, distance, n)
+			pos += n
+			i -= n
+			if pos == rSize && n != 0 {
+				saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+				s.state = stateCommandPostWrite2
+				s.loopCounter = i
+				return decoderSuccess, true
+			}
+		} else {
+			src := pos - distance
+			dst := ring[pos : pos+16]
+			from := ring[src : src+16]
+			binary.LittleEndian.PutUint64(dst, binary.LittleEndian.Uint64(from))
+			binary.LittleEndian.PutUint64(dst[8:], binary.LittleEndian.Uint64(from[8:]))
+			if i > 16 {
+				copy(ring[pos+16:], ring[src+16:src+max(i, 32)])
+			}
+			pos += i
 		}
 	}
+	if remaining <= 0 {
+		saveDirectState(s, pos, remaining, val, bitPos, bytePos, blockLen0, blockLen1, blockLen2,
+			distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+		s.state = stateMetablockDone
+		s.loopCounter = i
+		return decoderSuccess, true
+	}
+	goto CommandBegin
 }
