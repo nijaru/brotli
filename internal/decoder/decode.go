@@ -1856,6 +1856,14 @@ CommandInner:
 						ringbuffer[pos] = byte(value)
 						pos++
 					}
+					if used == 18 && pos < end {
+						entry := table[uint32(bits>>18)&huffmanTableMask]
+						if entry.Bits <= huffmanTableBits {
+							used += uint32(entry.Bits)
+							ringbuffer[pos] = byte(entry.Value)
+							pos++
+						}
+					}
 					br.DropBits(used)
 				}
 			} else {
@@ -1873,6 +1881,15 @@ CommandInner:
 						p2, p1 = p1, byte(value)
 						ringbuffer[pos] = p1
 						pos++
+					}
+					if used == 18 && pos < end {
+						entry := s.literalTable(p1, p2)[uint32(bits>>18)&huffmanTableMask]
+						if entry.Bits <= huffmanTableBits {
+							used += uint32(entry.Bits)
+							p2, p1 = p1, byte(entry.Value)
+							ringbuffer[pos] = p1
+							pos++
+						}
 					}
 					br.DropBits(used)
 				}
