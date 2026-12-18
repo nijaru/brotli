@@ -1,4 +1,4 @@
-"""Compare fresh Brotli encoders. CSV on stdout, build logs on stderr."""
+"""Compare fresh Brotli encoder and decoder implementations. CSV on stdout, build logs on stderr."""
 
 import argparse
 import csv
@@ -92,7 +92,7 @@ def main():
     parser.add_argument(
         "-q", type=int, nargs="+", choices=range(12), default=[4, 5, 6, 7, 9]
     )
-    parser.add_argument("-n", type=int, default=7, help="fresh encodes per process")
+    parser.add_argument("-n", type=int, default=7, help="operations per process")
     parser.add_argument(
         "--rounds", type=int, default=3, help="interleaved processes per case"
     )
@@ -106,7 +106,7 @@ def main():
     )
     args = parser.parse_args()
     if args.n < 2 or args.rounds < 1:
-        parser.error("need at least two encodes and one round")
+        parser.error("need at least two operations and one round")
     files = args.files or [ROOT / "testdata/Isaac.Newton-Opticks.txt"]
     base = (
         None

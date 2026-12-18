@@ -105,7 +105,7 @@ defer w.Close()
 
 ## Upstream compatibility
 
-The stable streaming API targets upstream v1.2.2. `WriterOptions` retains
+The streaming API and HTTP helpers target upstream v1.2.2 compatibility. `WriterOptions` retains
 its two fields, `Quality` and `LGWin`. `HTTPCompressor` and
 `HTTPCompressorWithLevel` preserve that version's header parsing, identity
 fallback, and `Vary` behavior. Pre-shared dictionaries and upstream's
@@ -114,15 +114,16 @@ not supported.
 
 ## Testing and benchmarks
 
-[Compare fresh encoders](bench/README.md) across this checkout, a previous revision, upstream Go, Google C and Rust.
+[Compare fresh codecs](bench/README.md) across this checkout, a previous revision, upstream Go, Google C and Rust.
 
 ```sh
 go test ./...
 go test -race ./...
+GOEXPERIMENT=simd go test ./... # optional experimental matcher; requires Go 1.27+
 ```
 
 Install the `brotli` CLI to include interoperability tests against the C
-implementation. The Go comparison version is pinned in [go.mod](go.mod).
+implementation. The benchmark comparison dependency is pinned in [go.mod](go.mod).
 
 ```sh
 # Reused writers: compare time and allocations at similar compressed-B/op.
@@ -135,8 +136,8 @@ go test -run '^$' -bench '^BenchmarkDecodeFrontier$/./^Q6$' -benchmem .
 go test -run '^$' -bench '^BenchmarkDecodeDestination$' -benchmem .
 ```
 
-The frontier benchmarks cover `text`, `logs`, `random`, `runs`, and `large`
-(mixed text and logs). Decoder quality labels identify the encoder setting,
+The frontier benchmarks cover `text`, `logs`, `records`, `random`, `runs`, and
+`large` (mixed text and logs). Decoder quality labels identify the encoder setting,
 not a decoder option.
 
 ## License
