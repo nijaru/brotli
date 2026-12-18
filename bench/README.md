@@ -36,16 +36,16 @@ Input sizes: `Isaac.Newton-Opticks.txt` 567,198 B; `package-lock.json` 159,770 B
 
 | File | Q | native | c | rust | upstream |
 |---|---|---|---|---|---|
-| Isaac.Newton-Opticks.txt | 5 | 164713 B / 783.1 MB/s | 164713 B / 758.7 MB/s | 164713 B / 636.6 MB/s | 164713 B / 835.1 MB/s | 164713 B / 303.0 MB/s |
-| Isaac.Newton-Opticks.txt | 6 | 161164 B / 803.9 MB/s | 161164 B / 768.1 MB/s | 161164 B / 653.9 MB/s | 161164 B / 880.2 MB/s | 161164 B / 309.7 MB/s |
+| Isaac.Newton-Opticks.txt | 5 | 164099 B / 66.3 MB/s | 164713 B / 68.0 MB/s | 164704 B / 66.8 MB/s | 164713 B / 45.4 MB/s |
+| Isaac.Newton-Opticks.txt | 6 | 160915 B / 59.6 MB/s | 161164 B / 55.4 MB/s | 161160 B / 54.1 MB/s | 161164 B / 37.6 MB/s |
 | Isaac.Newton-Opticks.txt | 7 | 157772 B / 50.6 MB/s | 158443 B / 48.7 MB/s | 158440 B / 44.4 MB/s | 158443 B / 28.6 MB/s |
-| Isaac.Newton-Opticks.txt | 9 | 155781 B / 850.8 MB/s | 155781 B / 800.9 MB/s | 155781 B / 694.8 MB/s | 155781 B / 886.7 MB/s | 155781 B / 325.9 MB/s |
+| Isaac.Newton-Opticks.txt | 9 | 155587 B / 40.7 MB/s | 155781 B / 30.7 MB/s | 155768 B / 21.1 MB/s | 155781 B / 17.8 MB/s |
 | Isaac.Newton-Opticks.txt | 10 | 145393 B / 2.5 MB/s | 145331 B / 2.4 MB/s | 145365 B / 2.6 MB/s | 145331 B / 1.8 MB/s |
 | Isaac.Newton-Opticks.txt | 11 | 141891 B / 1.4 MB/s | 141731 B / 0.9 MB/s | 141698 B / 1.2 MB/s | 141731 B / 0.8 MB/s |
-| package-lock.json | 5 | 36784 B / 1417.2 MB/s | 36784 B / 1337.3 MB/s | 36784 B / 1101.9 MB/s | 36784 B / 1233.5 MB/s | 36784 B / 403.6 MB/s |
-| package-lock.json | 6 | 36536 B / 1516.4 MB/s | 36536 B / 1354.8 MB/s | 36536 B / 1108.6 MB/s | 36536 B / 1259.4 MB/s | 36536 B / 402.0 MB/s |
+| package-lock.json | 5 | 36945 B / 132.2 MB/s | 36784 B / 135.9 MB/s | 36784 B / 117.4 MB/s | 36784 B / 63.9 MB/s |
+| package-lock.json | 6 | 36588 B / 132.1 MB/s | 36536 B / 122.9 MB/s | 36536 B / 98.4 MB/s | 36536 B / 60.6 MB/s |
 | package-lock.json | 7 | 36496 B / 102.2 MB/s | 36343 B / 96.1 MB/s | 36343 B / 91.0 MB/s | 36343 B / 46.9 MB/s |
-| package-lock.json | 9 | 36009 B / 1571.8 MB/s | 36009 B / 1415.1 MB/s | 36009 B / 1135.2 MB/s | 36009 B / 1283.5 MB/s | 36009 B / 425.3 MB/s |
+| package-lock.json | 9 | 36120 B / 87.1 MB/s | 36009 B / 70.0 MB/s | 36009 B / 50.1 MB/s | 36009 B / 31.8 MB/s |
 | package-lock.json | 10 | 35126 B / 3.9 MB/s | 35151 B / 3.7 MB/s | 35151 B / 3.9 MB/s | 35151 B / 2.9 MB/s |
 | package-lock.json | 11 | 34754 B / 1.9 MB/s | 34764 B / 1.3 MB/s | 34745 B / 1.5 MB/s | 34764 B / 1.1 MB/s |
 
