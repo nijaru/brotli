@@ -107,7 +107,7 @@ func processCommandsFast(s *Reader) (int, bool) {
 	distRb := s.distRb
 	distRbIdx := s.distRbIdx
 	maxDistance := s.maxDistance
-	postfixBits := uint(s.distancePostfixBits)
+	postfixBits := uint32(s.distancePostfixBits) & 31
 	var i int
 	if s.state == stateCommandInner {
 		i = s.loopCounter
@@ -413,12 +413,15 @@ PostLiterals:
 					val >>= depth
 					avail -= depth
 				} else {
-					n := uint32(e.extraBits)
-					rest := (bits >> depth) & ((uint32(1) << n) - 1)
+					// Distance extra bits and postfix bits are bounded well
+					// below the operand width; masking shift counts lets the
+					// compiler emit native shifts without >=width guards.
+					n := uint32(e.extraBits) & 31
+					rest := (bits >> (depth & 31)) & ((uint32(1) << n) - 1)
 					distanceCode = int(e.value + (rest << postfixBits))
 					distanceContext = 0
 					total := depth + n
-					val >>= total
+					val >>= total & 63
 					avail -= total
 				}
 				goto DistanceDecoded
@@ -439,8 +442,8 @@ PostLiterals:
 					rem = rem[4:]
 					avail += 32
 				}
-				rest := uint32(val) & ((uint32(1) << n) - 1)
-				val >>= n
+				rest := uint32(val) & ((uint32(1) << (n & 31)) - 1)
+				val >>= n & 63
 				avail -= n
 				distanceCode = base + int(rest<<postfixBits)
 				distanceContext = 0
