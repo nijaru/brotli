@@ -151,6 +151,29 @@ func TestDecodeLimitReusesExactCapacity(t *testing.T) {
 	}
 }
 
+func TestReaderLimitStopsUntilReset(t *testing.T) {
+	first := Encode(nil, []byte("abc"), 5)
+	both := append(bytes.Clone(first), Encode(nil, []byte("d"), 5)...)
+	r, err := NewReaderWithLimits(bytes.NewReader(both), 3, 22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	if string(got) != "abc" || err != ErrOutputLimitExceeded {
+		t.Fatalf("read %q, %v", got, err)
+	}
+	if n, err := r.Read(nil); n != 0 || err != ErrOutputLimitExceeded {
+		t.Fatalf("retry: %d, %v", n, err)
+	}
+	if n, err := r.WriteTo(io.Discard); n != 0 || err != ErrOutputLimitExceeded {
+		t.Fatalf("WriteTo: %d, %v", n, err)
+	}
+	r.ResetBytes(first)
+	if got, err := io.ReadAll(r); string(got) != "abc" || err != nil {
+		t.Fatalf("ResetBytes: %q, %v", got, err)
+	}
+}
+
 func TestReaderLimitZeroLengthRead(t *testing.T) {
 	source := []byte("xy")
 	compressed := Encode(nil, source, 5)

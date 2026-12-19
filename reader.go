@@ -37,15 +37,17 @@ func validateMaxWindowBits(max int) error {
 
 // Reader decompresses consecutive Brotli members from a stream.
 type Reader struct {
-	dec     decoder.Reader
-	limit   int64
-	limited bool
-	read    int64
+	dec      decoder.Reader
+	limit    int64
+	limited  bool
+	exceeded bool
+	read     int64
 }
 
 // Read implements io.Reader to read uncompressed bytes from the wrapped decompressor.
 // If the Reader has an output limit, Read returns ErrOutputLimitExceeded when
-// the stream contains more decoded bytes than the limit allows.
+// the stream contains more decoded bytes than the limit allows. Subsequent
+// reads return the same error until Reset or ResetBytes.
 func (r *Reader) Read(p []byte) (int, error) {
 	if r.limited {
 		return r.readLimited(p)
@@ -54,11 +56,15 @@ func (r *Reader) Read(p []byte) (int, error) {
 }
 
 func (r *Reader) readLimited(p []byte) (int, error) {
+	if r.exceeded {
+		return 0, ErrOutputLimitExceeded
+	}
 	remaining := r.limit - r.read
 	if remaining <= 0 {
 		var probe [1]byte
 		n, err := r.dec.Read(probe[:])
 		if n > 0 {
+			r.exceeded = true
 			return 0, ErrOutputLimitExceeded
 		}
 		return 0, err
@@ -107,14 +113,14 @@ func (r *Reader) WriteTo(w io.Writer) (n int64, err error) {
 // Reset starts reading from src, preserving the configured output and
 // window limits. The output count starts over.
 func (r *Reader) Reset(src io.Reader) error {
-	r.read = 0
+	r.read, r.exceeded = 0, false
 	return r.dec.Reset(src)
 }
 
 // ResetBytes is like Reset but borrows src without copying it. Do not
 // modify src until reading finishes or the reader is reset.
 func (r *Reader) ResetBytes(src []byte) {
-	r.read = 0
+	r.read, r.exceeded = 0, false
 	r.dec.ResetBytes(src)
 }
 
