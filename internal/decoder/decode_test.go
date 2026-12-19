@@ -38,7 +38,7 @@ func TestCommandExtraBits(t *testing.T) {
 func TestLiteralPairs(t *testing.T) {
 	// All ones select a 15-bit symbol through the secondary table.
 	// Two lookups must fit even at the last bit position before refill.
-	table := make([]common.HuffmanCode, 384)
+	table := new(literalTree)
 	table[255] = common.HuffmanCode{Bits: 15, Value: 1}
 	table[383] = common.HuffmanCode{Bits: 7, Value: 'x'}
 	input := bytes.Repeat([]byte{0xff}, 64)
@@ -92,6 +92,30 @@ func TestBlockSwitchErrorPropagates(t *testing.T) {
 		for alphabet := range 3 {
 			if got := s.switchBlock(safe, alphabet); got != decoderErrorFormatBlockSwitch {
 				t.Fatalf("safe=%d alphabet=%d: got %d, want %d", safe, alphabet, got, decoderErrorFormatBlockSwitch)
+			}
+		}
+	}
+}
+
+func TestFastCommandTableSwitch(t *testing.T) {
+	// Switch from short codes to secondary tables and back. The same
+	// 8-bit root must populate (or invalidate) every 10-bit entry.
+	var s Reader
+	tree := make([]common.HuffmanCode, 264)
+	for _, depth := range []byte{8, 9, 10, 11, 0, 8} {
+		tree[0] = common.HuffmanCode{Bits: depth, Value: 256}
+		for i := range 8 {
+			tree[256+i] = common.HuffmanCode{Bits: max(depth, 9) - 8, Value: uint16(i)}
+		}
+		s.setCommandTree(tree)
+		for i := 0; i < fastCmdSize; i += 256 {
+			var want commandEntry
+			if depth > 0 && depth <= fastCmdBits {
+				symbol, width := lookupSymbol(uint32(i), tree)
+				want = makeCommandEntry(symbol, width)
+			}
+			if s.fastCmd[i] != want {
+				t.Fatalf("depth %d entry %d: got %+v, want %+v", depth, i, s.fastCmd[i], want)
 			}
 		}
 	}

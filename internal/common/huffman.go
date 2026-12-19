@@ -15,6 +15,8 @@ Maximum possible Huffman table size for an alphabet size of (index * 32),
 
 	max code length 15 and root table bits 8.
 */
+const MaxLiteralTableSize = 630
+
 var KMaxHuffmanTableSize = []uint16{
 	256,
 	402,
@@ -24,7 +26,7 @@ var KMaxHuffmanTableSize = []uint16{
 	534,
 	566,
 	598,
-	630,
+	MaxLiteralTableSize,
 	662,
 	694,
 	726,

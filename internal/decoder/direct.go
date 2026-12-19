@@ -216,7 +216,7 @@ CommandInner:
 			end := pos + min(i, int(blockLen0), rSize-pos)
 			start := pos
 			if trivial != 0 {
-				table := s.literalHtree
+				table := s.literalHtree[:]
 				for pos+1 < end && len(rem) >= 28 {
 					if avail <= 32 {
 						next := uint64(binary.LittleEndian.Uint32(rem))
@@ -328,7 +328,7 @@ CommandInner:
 				continue
 			}
 			if trivial != 0 {
-				table := s.literalHtree
+				table := s.literalHtree[:]
 				if avail <= 32 {
 					next := uint64(binary.LittleEndian.Uint32(rem))
 					val |= next << (avail & 63)

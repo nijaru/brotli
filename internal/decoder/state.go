@@ -92,7 +92,7 @@ const (
 )
 
 const (
-	fastCmdBits = 10
+	fastCmdBits = huffmanTableBits + 2 // setCommandTree fills four quarters
 	fastCmdSize = 1 << fastCmdBits
 	fastCmdMask = fastCmdSize - 1
 )
@@ -164,7 +164,7 @@ type headerScratch struct {
 
 // memberStateTail holds the remaining per-member state after the command cache.
 type memberStateTail struct {
-	contextLookup          []byte
+	contextLookup          *[512]byte
 	contextMapSlice        []byte
 	distHtreeByContext     [4]byte
 	trivialLiteralContext  int
@@ -178,8 +178,8 @@ type memberStateTail struct {
 	numDirectDistanceCodes uint32
 	distancePostfixMask    int
 	numDistHtrees          uint32
-	literalHtree           []common.HuffmanCode
-	literalContextTables   [64][]common.HuffmanCode
+	literalHtree           *literalTree
+	literalContextTables   [64]*literalTree
 	distHtreeIndex         byte
 	repeatCodeLen          uint32
 	prevCodeLen            uint32

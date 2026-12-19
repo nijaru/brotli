@@ -1266,6 +1266,10 @@ func (s *Reader) setDistanceContextMap(m []byte) {
 	s.updateFastDistContexts()
 }
 
+// Each tree starts in the unused tail of its group's allocation. The
+// group reserves the maximum size per tree, including the final one.
+type literalTree [common.MaxLiteralTableSize]common.HuffmanCode
+
 func prepareLiteralDecoding(s *Reader) {
 	var context_mode byte
 	var trivial uint
@@ -1274,15 +1278,15 @@ func prepareLiteralDecoding(s *Reader) {
 	s.contextMapSlice = s.contextMap[context_offset:]
 	trivial = uint(s.trivialLiteralContexts[block_type>>5])
 	s.trivialLiteralContext = int((trivial >> (block_type & 31)) & 1)
-	s.literalHtree = []common.HuffmanCode(s.literalHGroup.HTrees[s.contextMapSlice[0]])
+	s.literalHtree = (*literalTree)(s.literalHGroup.HTrees[s.contextMapSlice[0]])
 	if s.trivialLiteralContext == 0 {
 		htrees := s.literalHGroup.HTrees
 		for i := range s.literalContextTables {
-			s.literalContextTables[i] = htrees[s.contextMapSlice[i]]
+			s.literalContextTables[i] = (*literalTree)(htrees[s.contextMapSlice[i]])
 		}
 	}
 	context_mode = s.contextModes[block_type] & 3
-	s.contextLookup = common.GetContextLUT(int(context_mode))
+	s.contextLookup = (*[512]byte)(common.GetContextLUT(int(context_mode)))
 }
 
 // A block switch replaces the active table for just one alphabet.
@@ -1716,47 +1720,54 @@ func (s *Reader) updateFastDistContexts() {
 
 func (s *Reader) setCommandTree(table []common.HuffmanCode) {
 	s.htreeCommand = table
-	for i := range s.fastCmd {
-		rootIndex := i & huffmanTableMask
-		if rootIndex >= len(table) {
-			s.fastCmd[i] = commandEntry{}
-			continue
+	const stride = 1 << huffmanTableBits
+	// A short code repeats in all four quarters of the 10-bit table.
+	// Expand it once, especially when command blocks switch frequently.
+	for root := range stride {
+		var e common.HuffmanCode
+		if root < len(table) {
+			e = table[root]
 		}
-		e := table[rootIndex]
 		depth := uint32(e.Bits)
-		if depth == 0 {
-			s.fastCmd[i] = commandEntry{}
+		if depth <= huffmanTableBits || depth > fastCmdBits {
+			var cmd commandEntry
+			if depth != 0 && depth <= huffmanTableBits {
+				cmd = makeCommandEntry(e.Value, depth)
+			}
+			s.fastCmd[root] = cmd
+			s.fastCmd[root+stride] = cmd
+			s.fastCmd[root+2*stride] = cmd
+			s.fastCmd[root+3*stride] = cmd
 			continue
 		}
-		if depth > huffmanTableBits {
-			if depth > fastCmdBits {
-				s.fastCmd[i] = commandEntry{}
-				continue
-			}
-			index := rootIndex + int(e.Value) + int((uint32(i)&common.BitMask(depth))>>huffmanTableBits)
+		for i := root; i < fastCmdSize; i += stride {
+			index := root + int(e.Value) + int((uint32(i)&common.BitMask(depth))>>huffmanTableBits)
 			if index >= len(table) {
 				s.fastCmd[i] = commandEntry{}
 				continue
 			}
-			e = table[index]
-			depth = huffmanTableBits + uint32(e.Bits)
+			sub := table[index]
+			s.fastCmd[i] = makeCommandEntry(sub.Value, huffmanTableBits+uint32(sub.Bits))
 		}
-		cmd := common.CommandPrefixes[e.Value]
-		copyShift := depth + uint32(cmd.InsertLenExtraBits)
-		flags := cmd.Context
-		if cmd.DistanceCode < 0 {
-			flags |= 4
-		}
-		s.fastCmd[i] = commandEntry{
-			insertMask:   common.BitMask(uint32(cmd.InsertLenExtraBits)),
-			copyMask:     common.BitMask(uint32(cmd.CopyLenExtraBits)),
-			insertOffset: cmd.InsertLenOffset,
-			copyOffset:   cmd.CopyLenOffset,
-			depth:        byte(depth),
-			copyShift:    byte(copyShift),
-			total:        byte(copyShift + uint32(cmd.CopyLenExtraBits)),
-			flags:        flags,
-		}
+	}
+}
+
+func makeCommandEntry(symbol uint16, depth uint32) commandEntry {
+	cmd := common.CommandPrefixes[symbol]
+	copyShift := depth + uint32(cmd.InsertLenExtraBits)
+	flags := cmd.Context
+	if cmd.DistanceCode < 0 {
+		flags |= 4
+	}
+	return commandEntry{
+		insertMask:   (1 << cmd.InsertLenExtraBits) - 1,
+		copyMask:     (1 << cmd.CopyLenExtraBits) - 1,
+		insertOffset: cmd.InsertLenOffset,
+		copyOffset:   cmd.CopyLenOffset,
+		depth:        byte(depth),
+		copyShift:    byte(copyShift),
+		total:        byte(copyShift + uint32(cmd.CopyLenExtraBits)),
+		flags:        flags,
 	}
 }
 
@@ -1864,12 +1875,11 @@ func checkInputAmountMaybeSafe(safe int, br *common.BitReader, num uint) bool {
 	return br.CheckInputAmount(num)
 }
 
+// Only nontrivial blocks use the two-byte context. The LUT produces
+// six-bit indices into the preselected literal trees.
 func (s *Reader) literalTable(p1, p2 byte) []common.HuffmanCode {
-	if s.trivialLiteralContext != 0 {
-		return s.literalHtree
-	}
-	ctx := common.GetContext(p1, p2, s.contextLookup)
-	return s.literalContextTables[ctx]
+	ctx := common.GetContext(p1, p2, s.contextLookup[:])
+	return s.literalContextTables[ctx&63][:]
 }
 
 func processCommandsInternal(safe int, s *Reader) int {
@@ -1986,7 +1996,7 @@ CommandInner:
 			end := pos + min(i, int(s.blockLength[0]), rSize-pos)
 			start := pos
 			if s.trivialLiteralContext != 0 {
-				table := s.literalHtree
+				table := s.literalHtree[:]
 				for pos+1 < end && br.CheckInputAmount(28) {
 					bits := br.Get16BitsUnmasked()
 					v1, n1 := lookupSymbol(bits, table)
@@ -2060,7 +2070,7 @@ CommandInner:
 				goto CommandInner
 			}
 			if s.trivialLiteralContext != 0 {
-				table := s.literalHtree
+				table := s.literalHtree[:]
 				if safe == 0 {
 					value, n := lookupSymbol(br.Get16BitsUnmasked(), table)
 					br.DropBits(n)
