@@ -54,13 +54,6 @@ func (h *phraseIndex[P, R]) Prepare(oneShot bool, size uint, _ []byte) {
 	h.long.reset(1 << bits)
 }
 
-func (h *phraseIndex[P, R]) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
-	const tail = 4
-	if pos+size > tail {
-		h.StoreRange(data, mask, pos-min(pos, tail), min(pos, pos+size-tail))
-	}
-}
-
 // keys hashes the first five bytes from one eight-byte load; the ring
 // buffer keeps HashLookahead spare bytes for loads at the final position.
 func (h *phraseIndex[P, R]) keys(p []byte) (uint32, uint32) {

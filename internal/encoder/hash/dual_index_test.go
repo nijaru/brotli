@@ -56,7 +56,7 @@ func TestDualIndexTinyStitches(t *testing.T) {
 	data := make([]byte, 64)
 	h.Prepare(true, 64, data)
 	for pos := range uint(16) {
-		h.StitchToPreviousBlock(1, pos, data, 63)
+		stitch(&h, 1, pos, data, 63)
 	}
 	if h.near.counts[0] != 9 || h.far.counts[0] != 9 {
 		t.Fatalf("expected 9 complete contexts, got %d and %d", h.near.counts[0], h.far.counts[0])

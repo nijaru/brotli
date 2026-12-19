@@ -77,7 +77,7 @@ func TestPhraseIndexReuse(t *testing.T) {
 			t.Fatal("stale candidates after resize")
 		}
 		for pos := range uint(16) {
-			h.StitchToPreviousBlock(1, pos, data, 63)
+			stitch(&h, 1, pos, data, 63)
 		}
 		if h.short[0] != 12 || h.long.counts[0] != 12 {
 			t.Fatalf("size %d: expected 12 complete prefixes, got %d and %d", size, h.short[0], h.long.counts[0])

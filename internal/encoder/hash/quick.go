@@ -73,12 +73,6 @@ func (h *quickTable) StoreRange(data []byte, mask, start, end uint) {
 	}
 }
 
-func (h *quickTable) StitchToPreviousBlock(n, pos uint, data []byte, mask uint) {
-	if n >= 7 && pos >= 3 {
-		h.StoreRange(data, mask, pos-3, pos)
-	}
-}
-
 func (h *Quick[R]) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, limit, back, gap, maxDistance uint, out *SearchResult) {
 	var rowSize R
 	width := uint(len(rowSize))

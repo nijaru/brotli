@@ -87,16 +87,6 @@ func (h *dualIndex[P, N, F]) Prepare(oneShot bool, size uint, _ []byte) {
 	h.far.reset(2 << h.bits)
 }
 
-func (h *dualIndex[P, N, F]) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
-	// Insert exactly the old positions that gained eight bytes of
-	// lookahead. Flush can divide a prefix across several tiny blocks.
-	const tail = 7
-	if pos+size > tail {
-		first := pos - min(pos, tail)
-		h.StoreRange(data, mask, first, min(pos, pos+size-tail))
-	}
-}
-
 func (h *dualIndex[P, N, F]) keys(word uint64) (uint32, uint32) {
 	a := uint32(word) * KHashMul32 >> (32 - h.bits)
 	return a, uint32(word * kHashMul64Long >> (63 - h.bits))

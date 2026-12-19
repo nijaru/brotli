@@ -39,11 +39,6 @@ func (h *hashComposite) StoreRange(data []byte, mask, start, end uint) {
 	h.primary.StoreRange(data, mask, start, end)
 }
 
-func (h *hashComposite) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
-	h.primary.StitchToPreviousBlock(size, pos, data, mask)
-	h.rolling.seed(size, pos, data, mask)
-}
-
 func (h *hashComposite) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, limit, back, gap, maxDistance uint, out *SearchResult) {
 	h.primary.FindLongestMatch(dict, data, mask, cache, pos, limit, back, gap, maxDistance, out)
 	h.rolling.search(data, mask, pos, limit, back, out)

@@ -66,15 +66,19 @@ func TestQ0WindowHeaders(t *testing.T) {
 }
 
 func TestStreamingHistoryWrap(t *testing.T) {
-	// Cross a 128 KiB window several times, including prefixes divided by
+	// Cross each window several times, including prefixes divided by
 	// flushes too short to supply a complete hash key on their own.
 	src, err := os.ReadFile("testdata/Isaac.Newton-Opticks.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []int{5, 6, 9} {
+	for _, tc := range []struct{ quality, win int }{
+		{2, 16}, {3, 16}, {4, 16}, // quick tables
+		{5, 16}, {7, 16}, {9, 16}, // chains
+		{5, 17}, {6, 17}, {9, 17}, // phrase and dual indexes
+	} {
 		var output bytes.Buffer
-		w := NewWriterWithConfig(&output, WriterConfig{Quality: q, LGWin: 17})
+		w := NewWriterWithConfig(&output, WriterConfig{Quality: tc.quality, LGWin: tc.win})
 		steps := [...]int{65531, 1, 3, 5, 65497}
 		for pos, i := 0, 0; pos < len(src); i++ {
 			end := min(len(src), pos+steps[i%len(steps)])
@@ -91,7 +95,7 @@ func TestStreamingHistoryWrap(t *testing.T) {
 		}
 		got, err := io.ReadAll(upstream.NewReader(&output))
 		if err != nil || !bytes.Equal(got, src) {
-			t.Fatalf("Q%d decoded %d bytes: %v", q, len(got), err)
+			t.Fatalf("Q%d LGWin %d decoded %d bytes: %v", tc.quality, tc.win, len(got), err)
 		}
 	}
 }

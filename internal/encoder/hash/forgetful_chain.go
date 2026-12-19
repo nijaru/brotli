@@ -228,22 +228,6 @@ func eqU(a, b uint) uint {
 	return 0
 }
 
-func (h *hashForgetfulChain) StitchToPreviousBlock(
-	num_bytes uint,
-	position uint,
-	ringbuffer []byte,
-	ring_buffer_mask uint,
-) {
-	if num_bytes >= h.HashTypeLength()-1 && position >= 3 {
-		/* Prepare the hashes for three last bytes of the last write.
-		   These could not be calculated before, since they require knowledge
-		   of both the previous and the current block. */
-		h.Store(ringbuffer, ring_buffer_mask, position-3)
-		h.Store(ringbuffer, ring_buffer_mask, position-2)
-		h.Store(ringbuffer, ring_buffer_mask, position-1)
-	}
-}
-
 /*
 Find a longest backward match of &data[cur_ix] up to the length of
 

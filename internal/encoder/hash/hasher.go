@@ -24,7 +24,6 @@ type Handle interface {
 	Common() *hasherCommon
 	Initialize(params *common.EncoderParams)
 	Prepare(one_shot bool, input_size uint, data []byte)
-	StitchToPreviousBlock(num_bytes uint, position uint, ringbuffer []byte, ringbuffer_mask uint)
 	HashTypeLength() uint
 	StoreLookahead() uint
 	StoreRange(data []byte, mask uint, ix_start uint, ix_end uint)
@@ -251,8 +250,25 @@ func InitOrStitchToPreviousBlock(
 	is_last bool,
 ) {
 	HasherSetup(handle, params, data, position, input_size, is_last)
-	self := *handle
-	self.StitchToPreviousBlock(input_size, position, data, mask)
+	stitch(*handle, input_size, position, data, mask)
+}
+
+// Insert just the old positions that gained a complete hash key. Flush
+// can split one prefix across several blocks shorter than the lookahead.
+func stitch(h Handle, size, pos uint, data []byte, mask uint) {
+	switch index := h.(type) {
+	case *H10:
+		// Tree insertion also grows the forest and limits backward distances.
+		index.StitchToPreviousBlock(size, pos, data, mask)
+		return
+	case *hashComposite:
+		index.rolling.seed(size, pos, data, mask)
+		h = index.primary
+	}
+	tail := h.StoreLookahead() - 1
+	if pos != 0 && pos+size > tail {
+		h.StoreRange(data, mask, pos-min(pos, tail), min(pos, pos+size-tail))
+	}
 }
 
 func newIndex[P position](p common.HasherParams) Matcher {

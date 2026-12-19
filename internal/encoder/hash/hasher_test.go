@@ -10,6 +10,34 @@ import (
 	"github.com/nijaru/brotli/internal/common"
 )
 
+func TestStitchHistory(t *testing.T) {
+	data := pseudoRandom(128)
+	for _, typ := range []int{2, 3, 4, 54, 5, 6, 40, 41, 42, PhraseIndex, DualIndex} {
+		p := common.EncoderParams{Quality: 6, Hasher: common.HasherParams{Type_: typ, Bucket_bits: 10, Block_bits: 4, Hash_len: 5}}
+		makeIndex := func() Matcher {
+			h := newHasher(p.Hasher)
+			h.Common().params = p.Hasher
+			h.Initialize(&p)
+			h.Prepare(false, 64, data)
+			return h
+		}
+		got, want := makeIndex(), makeIndex()
+		// Include complete blocks as well as prefixes split across several flushes.
+		var pos uint
+		for _, size := range []uint{1, 2, 1, 3, 1, 17, 2, 1, 16} {
+			stitch(got, size, pos, data, 127)
+			if size >= got.StoreLookahead() {
+				got.StoreRange(data, 127, pos, pos+size-got.StoreLookahead()+1)
+			}
+			pos += size
+		}
+		want.StoreRange(data, 127, 0, pos-want.StoreLookahead()+1)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("matcher %d: stitched history differs from uninterrupted insertion", typ)
+		}
+	}
+}
+
 func TestIndexPositionWidth(t *testing.T) {
 	const size = 1 << 16
 	data := pseudoRandom(size + 1)

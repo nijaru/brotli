@@ -119,12 +119,6 @@ func (h *bucketHasher[W]) StoreRange(data []byte, mask, start, end uint) {
 	}
 }
 
-func (h *bucketHasher[W]) StitchToPreviousBlock(size, pos uint, data []byte, mask uint) {
-	if size >= h.HashTypeLength()-1 && pos >= 3 {
-		h.StoreRange(data, mask, pos-3, pos)
-	}
-}
-
 // Check the four real cache entries first. Each further group covers
 // the six offsets around one entry; materialize it only if the prefix
 // filter finds a possible match. Keep code order for scoring ties.
