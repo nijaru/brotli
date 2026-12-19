@@ -513,6 +513,32 @@ var lastDistanceCommands = func() [24][24]uint16 {
 	return table
 }()
 
+type copyPrefix struct {
+	code, extra uint8
+}
+
+func computeCopyPrefix(n uint) copyPrefix {
+	code := GetCopyLengthCode(n)
+	return copyPrefix{uint8(code), uint8(GetCopyExtra(code))}
+}
+
+// The parser prices consecutive copy lengths up to its search limit.
+// Cache only the length-dependent fields; command costs vary by model.
+var copyPrefixes = func() [MaxZopfliLenQuality11 + 1]copyPrefix {
+	var prefixes [MaxZopfliLenQuality11 + 1]copyPrefix
+	for n := 2; n < len(prefixes); n++ {
+		prefixes[n] = computeCopyPrefix(uint(n))
+	}
+	return prefixes
+}()
+
+func copyPrefixForLength(n uint) copyPrefix {
+	if n < uint(len(copyPrefixes)) {
+		return copyPrefixes[n]
+	}
+	return computeCopyPrefix(n)
+}
+
 // updateNodes returns the longest copy that improved a destination cost.
 func updateNodes(
 	num_bytes uint,
@@ -582,13 +608,14 @@ func updateNodes(
 				row = lastDistanceCommands[inscode][:]
 			}
 			for next <= match.length {
-				copycode := GetCopyLengthCode(next)
+				prefix := copyPrefixForLength(next)
+				copycode := uint16(prefix.code)
 				cmdcode := row[copycode]
 				tmp := distCost
 				if cmdcode < 128 {
 					tmp = base_cost
 				}
-				copyExtra := GetCopyExtra(copycode)
+				copyExtra := prefix.extra
 				cost := tmp + float32(copyExtra) + zopfliCostModelGetCommandCost(model, cmdcode)
 				// Lengths in one prefix bucket have identical cost. Relax
 				// every destination but price the bucket only once.
@@ -653,9 +680,9 @@ func updateNodes(
 				startNext = length
 			}
 			for n := startNext; n <= length; n++ {
-				copyCode := GetCopyLengthCode(n)
-				command := explicitCommands[inscode][copyCode]
-				cost := distCost + float32(GetCopyExtra(copyCode)) + zopfliCostModelGetCommandCost(model, command)
+				prefix := copyPrefixForLength(n)
+				command := explicitCommands[inscode][prefix.code]
+				cost := distCost + float32(prefix.extra) + zopfliCostModelGetCommandCost(model, command)
 				if cost < nodes[pos+n].cost() {
 					updateZopfliNode(nodes, pos, start, n, n, dist, 0, cost)
 					result = max(result, n)

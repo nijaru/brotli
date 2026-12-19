@@ -7,6 +7,17 @@ import (
 	"github.com/nijaru/brotli/internal/common"
 )
 
+func TestCopyPrefixForLength(t *testing.T) {
+	// Check the cached range and the fallback through the final prefix.
+	for n := uint(2); n <= 2118; n++ {
+		p := copyPrefixForLength(n)
+		base := uint(GetCopyBase(uint16(p.code)))
+		if n < base || n-base >= 1<<p.extra || uint32(p.extra) != GetCopyExtra(uint16(p.code)) {
+			t.Fatalf("length %d: invalid prefix %+v (base %d)", n, p, base)
+		}
+	}
+}
+
 func TestShortMatchCodes(t *testing.T) {
 	cache := [4]int{16, 32, 48, 64}
 	for code, distance := range []uint{16, 32, 48, 64, 15, 17, 14, 18, 13, 19, 31, 33, 30, 34, 29, 35} {
