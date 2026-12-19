@@ -10,22 +10,6 @@ import (
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 */
 
-var kInsBase = []uint32{
-	0, 1, 2, 3, 4, 5, 6, 8, 10, 14, 18, 26, 34, 50, 66, 98, 130, 194, 322, 578, 1090, 2114, 6210, 22594,
-}
-
-var kInsExtra = []uint32{
-	0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 12, 14, 24,
-}
-
-var kCopyBase = []uint32{
-	2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18, 22, 30, 38, 54, 70, 102, 134, 198, 326, 582, 1094, 2118,
-}
-
-var kCopyExtra = []uint32{
-	0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 24,
-}
-
 func GetInsertLengthCode(insertlen uint) uint16 {
 	if insertlen < 6 {
 		return uint16(insertlen)
@@ -114,19 +98,19 @@ func GetLengthCode(insertlen uint, copylen uint, use_last_distance bool, code *u
 }
 
 func GetInsertBase(inscode uint16) uint32 {
-	return kInsBase[inscode]
+	return common.InsertBase[inscode]
 }
 
 func GetInsertExtra(inscode uint16) uint32 {
-	return kInsExtra[inscode]
+	return common.InsertExtra[inscode]
 }
 
 func GetCopyBase(copycode uint16) uint32 {
-	return kCopyBase[copycode]
+	return common.CopyBase[copycode]
 }
 
 func GetCopyExtra(copycode uint16) uint32 {
-	return kCopyExtra[copycode]
+	return common.CopyExtra[copycode]
 }
 
 type DistanceCode struct {

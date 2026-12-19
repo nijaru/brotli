@@ -2,6 +2,8 @@ package common
 
 import (
 	"encoding/binary"
+
+	"github.com/nijaru/brotli/internal/common/tables"
 )
 
 /* Copyright 2013 Google Inc. All Rights Reserved.
@@ -14,17 +16,8 @@ const MaxStaticDictionaryMatchLen = 37
 
 const KInvalidMatch uint32 = 0
 
-const (
-	kDictNumBits          = 15
-	kDictHashMul32 uint32 = 0x1e35a7bd
-)
-
 func hash(data []byte) uint32 {
-	var h uint32 = binary.LittleEndian.Uint32(data) * kDictHashMul32
-
-	/* The higher bits contain more mixture from the multiplication,
-	   so we take our results from there. */
-	return h >> uint(32-kDictNumBits)
+	return binary.LittleEndian.Uint32(data) * tables.DictHashMul32 >> (32 - tables.DictNumBits)
 }
 
 func addMatch(distance uint, len uint, len_code uint, matches []uint32) {
@@ -151,7 +144,7 @@ func FindAllStaticDictionaryMatches(d *EncoderDictionary, data []byte, minLength
 
 // The high bit marks the last word in a hash bucket.
 func nextWord(offset *uint16) DictWord {
-	w := StaticDictionaryWords[*offset]
+	w := tables.StaticDictionaryWords[*offset]
 	*offset++
 	if w.Len&0x80 != 0 {
 		*offset = 0

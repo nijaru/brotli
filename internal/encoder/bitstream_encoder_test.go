@@ -15,6 +15,10 @@ func TestCommandExtra(t *testing.T) {
 			for _, implicit := range []bool{false, true} {
 				prefix := CombineLengthCodes(ins, copyCode, implicit)
 				seen[prefix] = true
+				p := common.CommandPrefixes[prefix]
+				if (p.DistanceCode == 0) != (implicit && ins < 8 && copyCode < 16) || p.Context != byte(min(copyCode, 3)) {
+					t.Fatalf("prefix %d: unexpected distance or context: %+v", prefix, p)
+				}
 				ni, nc := GetInsertExtra(ins), GetCopyExtra(copyCode)
 				di, dc := uint32(1)<<ni-1, uint32(1)<<nc-1
 				cmd := Command{Cmd_prefix_: prefix, Insert_len_: GetInsertBase(ins) + di, Copy_len_: GetCopyBase(copyCode) + dc}

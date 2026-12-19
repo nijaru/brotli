@@ -9,12 +9,6 @@ type (
 	DictWord   = tables.DictWord
 )
 
-var (
-	StaticDictionaryHash    = tables.StaticDictionaryHash
-	StaticDictionaryBuckets = tables.StaticDictionaryBuckets
-	StaticDictionaryWords   = tables.StaticDictionaryWords
-)
-
 const (
 	MinDictionaryWordLength = tables.MinDictionaryWordLength
 	MaxDictionaryWordLength = tables.MaxDictionaryWordLength
