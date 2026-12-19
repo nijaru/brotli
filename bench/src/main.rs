@@ -19,7 +19,11 @@ fn main() -> io::Result<()> {
             let params = BrotliEncoderParams {
                 quality: param,
                 lgwin: 22,
-                size_hint: input.len(),
+                size_hint: if args[2] == "rust-nohint" {
+                    0
+                } else {
+                    input.len()
+                },
                 ..Default::default()
             };
             BrotliCompress(&mut input.as_slice(), &mut output, &params)?;

@@ -12,6 +12,17 @@ import (
 	native "github.com/nijaru/brotli"
 )
 
+// ReadFull alone can stop before the decoder consumes the end marker.
+func decodeStream(r io.Reader, dst []byte) {
+	if _, err := io.ReadFull(r, dst); err != nil {
+		panic(err)
+	}
+	var extra [1]byte
+	if n, err := io.ReadFull(r, extra[:]); n != 0 || err != io.EOF {
+		panic(fmt.Sprintf("expected stream end, got %d bytes and %v", n, err))
+	}
+}
+
 func main() {
 	mode := os.Args[1]
 	name := os.Args[2]
@@ -33,12 +44,24 @@ func main() {
 	}
 
 	if mode == "encode" {
-		dst := bytes.NewBuffer(make([]byte, 0, len(input)*2+1024))
+		buf := make([]byte, 0, len(input)*2+1024)
+		dst := bytes.NewBuffer(buf)
+		var result []byte
+		var w interface {
+			io.WriteCloser
+			Reset(io.Writer)
+		}
 		for i := 0; i < n; i++ {
 			dst.Reset()
 			start := time.Now()
-			var w io.WriteCloser
-			if name == "upstream" {
+			if name == "native-block" {
+				result = native.Encode(buf, input, param)
+				fmt.Fprintln(os.Stderr, time.Since(start).Nanoseconds())
+				continue
+			}
+			if i > 0 && (name == "native-reset" || name == "upstream-reset") {
+				w.Reset(dst)
+			} else if name == "upstream" || name == "upstream-reset" {
 				w = upstream.NewWriterLevel(dst, param)
 			} else {
 				w = native.NewWriterLevel(dst, param)
@@ -50,8 +73,9 @@ func main() {
 				panic(err)
 			}
 			fmt.Fprintln(os.Stderr, time.Since(start).Nanoseconds())
+			result = dst.Bytes()
 		}
-		if _, err = os.Stdout.Write(dst.Bytes()); err != nil {
+		if _, err = os.Stdout.Write(result); err != nil {
 			panic(err)
 		}
 		return
@@ -63,14 +87,10 @@ func main() {
 		start := time.Now()
 		switch name {
 		case "upstream":
-			if _, err = io.ReadFull(upstream.NewReader(bytes.NewReader(input)), dst); err != nil {
-				panic(err)
-			}
+			decodeStream(upstream.NewReader(bytes.NewReader(input)), dst)
 			result = dst
 		case "baseline-stream", "native-stream":
-			if _, err = io.ReadFull(native.NewReader(bytes.NewReader(input)), dst); err != nil {
-				panic(err)
-			}
+			decodeStream(native.NewReader(bytes.NewReader(input)), dst)
 			result = dst
 		default:
 			result, err = native.Decode(dst[:0], input)

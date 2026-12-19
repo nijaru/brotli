@@ -26,6 +26,26 @@ Each round shuffles the implementation/quality pairs for one file. Each pair get
 
 Group by input SHA-256 and engine. Compare median throughput across rounds at similar compressed sizes, not just at the same quality number. A point is dominated if another produces no more bytes in no more time and improves at least one of those measures.
 
+## Isolating API costs
+
+Use `--apis` to add encoding variants to the same shuffled rounds:
+
+```sh
+python3 bench/compare.py --apis --base none testdata/Isaac.Newton-Opticks.txt -q 0 3 6 > apis.csv
+```
+
+| Compare | What changes |
+|---|---|
+| `native` vs `native-block` | Fresh Go writer vs `Encode` with a reusable destination and pooled writer |
+| `native` vs `native-reset`, `upstream` vs `upstream-reset` | Construct a writer every time vs construct once and time `Reset` on subsequent operations |
+| `c` vs `c-stream` | One-shot C API vs a fresh encoder with one input chunk, no size hint, then finish |
+| `rust` vs `rust-nohint` | Rust's streaming helper with the exact input length vs a zero size hint |
+
+Compare `native-block` with `c` for one-shot calls, and `native`, `upstream`,
+`c-stream` and `rust-nohint` for fresh streams. Internal pooling and input
+chunking still differ. Check `compressed` before attributing a timing change
+to API overhead: changing the API can change the encoded stream.
+
 ## Go benchmarks
 
 Run these from the repository root. The upstream comparison dependency is pinned in [go.mod](../go.mod).

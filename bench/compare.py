@@ -104,7 +104,13 @@ def main():
         action="store_true",
         help="compare decoders on brotli-CLI streams compressed at each -q",
     )
+    parser.add_argument(
+        "--apis", action="store_true",
+        help="also compare block encoding, writer reuse and streaming without size hints",
+    )
     args = parser.parse_args()
+    if args.apis and args.decode:
+        parser.error("--apis is for encoding only")
     if args.n < 2 or args.rounds < 1:
         parser.error("need at least two operations and one round")
     files = args.files or [ROOT / "testdata/Isaac.Newton-Opticks.txt"]
@@ -121,6 +127,14 @@ def main():
     rng = random.Random(42)
     with tempfile.TemporaryDirectory() as tmp:
         engines = build(Path(tmp), base)
+        if args.apis:
+            engines.update({
+                "native-block": engines["native"],
+                "native-reset": engines["native"],
+                "upstream-reset": engines["upstream"],
+                "c-stream": engines["c"],
+                "rust-nohint": engines["rust"],
+            })
         if args.decode:
             decoders = {
                 "native": engines["native"],
