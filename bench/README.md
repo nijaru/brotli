@@ -28,7 +28,7 @@ Group by input SHA-256 and engine. Compare median throughput across rounds at si
 
 ## Current measured snapshot
 
-Encode Q5–Q9 rows are measured at `a3983e5` with `--rounds 2 -n 5`; Q10–Q11 rows are measured at `11a3ac3` with the same flags after the block-splitting entropy cost fix. The intermediate encoder change only reuses a pooled workspace wrapper and does not alter compressed output. Decode is measured at `21e74bd` with `--rounds 5 -n 7`. Runs used Apple M3 Max (darwin/arm64), Go 1.27.5, C Brotli 1.2.1 and Rust `brotli` 9.1.6. Each cell is compressed bytes (encode) or fixture bytes (decode), followed by median throughput across rounds.
+Encode Q5–Q6 rows are measured at `74c7e1b`, Q7–Q9 rows at `a3983e5`, and Q10–Q11 rows at `11a3ac3`, all with `--rounds 2 -n 5`. The intermediate encoder changes reuse a pooled workspace wrapper without altering compressed output, fix block-splitting entropy costs for Q10–Q11, and deepen Q5/Q6 phrase matching. Decode is measured at `21e74bd` with `--rounds 5 -n 7`. Runs used Apple M3 Max (darwin/arm64), Go 1.27.5, C Brotli 1.2.1 and Rust `brotli` 9.1.6. Each cell is compressed bytes (encode) or fixture bytes (decode), followed by median throughput across rounds.
 
 ### Encode
 
@@ -36,14 +36,14 @@ Input sizes: `Isaac.Newton-Opticks.txt` 567,198 B; `package-lock.json` 159,770 B
 
 | File | Q | native | c | rust | upstream |
 |---|---|---|---|---|---|
-| Isaac.Newton-Opticks.txt | 5 | 164099 B / 66.3 MB/s | 164713 B / 68.0 MB/s | 164704 B / 66.8 MB/s | 164713 B / 45.4 MB/s |
-| Isaac.Newton-Opticks.txt | 6 | 160915 B / 59.6 MB/s | 161164 B / 55.4 MB/s | 161160 B / 54.1 MB/s | 161164 B / 37.6 MB/s |
+| Isaac.Newton-Opticks.txt | 5 | 160915 B / 57.7 MB/s | 164713 B / 65.0 MB/s | 164704 B / 63.1 MB/s | 164713 B / 44.2 MB/s |
+| Isaac.Newton-Opticks.txt | 6 | 158813 B / 52.4 MB/s | 161164 B / 54.7 MB/s | 161160 B / 50.8 MB/s | 161164 B / 36.6 MB/s |
 | Isaac.Newton-Opticks.txt | 7 | 157772 B / 50.6 MB/s | 158443 B / 48.7 MB/s | 158440 B / 44.4 MB/s | 158443 B / 28.6 MB/s |
 | Isaac.Newton-Opticks.txt | 9 | 155587 B / 40.7 MB/s | 155781 B / 30.7 MB/s | 155768 B / 21.1 MB/s | 155781 B / 17.8 MB/s |
 | Isaac.Newton-Opticks.txt | 10 | 145351 B / 2.3 MB/s | 145331 B / 2.4 MB/s | 145365 B / 2.6 MB/s | 145331 B / 1.8 MB/s |
 | Isaac.Newton-Opticks.txt | 11 | 141808 B / 1.3 MB/s | 141731 B / 0.9 MB/s | 141698 B / 1.2 MB/s | 141731 B / 0.8 MB/s |
-| package-lock.json | 5 | 36945 B / 132.2 MB/s | 36784 B / 135.9 MB/s | 36784 B / 117.4 MB/s | 36784 B / 63.9 MB/s |
-| package-lock.json | 6 | 36588 B / 132.1 MB/s | 36536 B / 122.9 MB/s | 36536 B / 98.4 MB/s | 36536 B / 60.6 MB/s |
+| package-lock.json | 5 | 36588 B / 136.0 MB/s | 36784 B / 140.8 MB/s | 36784 B / 120.4 MB/s | 36784 B / 67.6 MB/s |
+| package-lock.json | 6 | 36406 B / 125.1 MB/s | 36536 B / 124.6 MB/s | 36536 B / 106.5 MB/s | 36536 B / 64.0 MB/s |
 | package-lock.json | 7 | 36496 B / 102.2 MB/s | 36343 B / 96.1 MB/s | 36343 B / 91.0 MB/s | 36343 B / 46.9 MB/s |
 | package-lock.json | 9 | 36120 B / 87.1 MB/s | 36009 B / 70.0 MB/s | 36009 B / 50.1 MB/s | 36009 B / 31.8 MB/s |
 | package-lock.json | 10 | 35102 B / 3.4 MB/s | 35151 B / 3.8 MB/s | 35151 B / 4.0 MB/s | 35151 B / 2.9 MB/s |
