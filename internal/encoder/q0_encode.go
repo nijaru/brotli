@@ -88,16 +88,6 @@ func (e *Encoder) getStorage(size uint) []byte {
 	return e.storage[:size]
 }
 
-func (e *Encoder) writeHeader(lgwin uint, storageIx *uint, storage []byte) {
-	if lgwin == 16 {
-		WriteBits(1, 0, storageIx, storage)
-	} else if lgwin > 17 {
-		WriteBits(4, uint64(uint32(lgwin-17)<<1|0x01), storageIx, storage)
-	} else {
-		WriteBits(7, uint64(uint32(lgwin-8)<<4|0x01), storageIx, storage)
-	}
-}
-
 func (e *Encoder) Encode(dst []byte, src []byte, lastBlock bool) []byte {
 	inputSize := uint(len(src))
 	if !e.wroteHeader && e.CmdCodeNumbits == 0 {
@@ -124,7 +114,10 @@ func (e *Encoder) Encode(dst []byte, src []byte, lastBlock bool) []byte {
 	clear(storage[(storageIx+7)>>3:])
 
 	if !e.wroteHeader {
-		e.writeHeader(e.Lgwin, &storageIx, storage)
+		var header uint16
+		var width byte
+		encodeWindowBits(int(e.Lgwin), false, &header, &width)
+		WriteBits(uint(width), uint64(header), &storageIx, storage)
 		e.wroteHeader = true
 	}
 

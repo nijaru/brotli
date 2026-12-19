@@ -10,6 +10,24 @@ import (
 	upstream "github.com/andybalholm/brotli"
 )
 
+func TestQ0WindowHeaders(t *testing.T) {
+	src := bytes.Repeat([]byte("window header"), 300)
+	for win := 10; win <= 24; win++ {
+		var output bytes.Buffer
+		w := NewWriterOptions(&output, WriterOptions{Quality: 0, LGWin: win})
+		if _, err := w.Write(src); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeWithLimits(nil, output.Bytes(), len(src), win)
+		if err != nil || !bytes.Equal(got, src) {
+			t.Fatalf("LGWin %d decoded %d bytes: %v", win, len(got), err)
+		}
+	}
+}
+
 func TestStreamingHistoryWrap(t *testing.T) {
 	// Cross a 128 KiB window several times, including prefixes divided by
 	// flushes too short to supply a complete hash key on their own.
