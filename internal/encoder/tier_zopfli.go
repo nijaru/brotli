@@ -30,27 +30,22 @@ type shortMatch struct {
 	distance, length, code uint
 }
 
+var shortDistanceOffsets = [6]int{-1, 1, -2, 2, -3, 3}
+
 func shortMatches(out *[common.NumDistanceShortCodes]shortMatch, cache [4]int, data []byte, pos, mask, maxDistance, best, limit uint) int {
 	cur := pos & mask
 	if best >= limit || cur+best > mask {
 		return 0
 	}
 	n := 0
-	for code := 0; code < common.NumDistanceShortCodes; code++ {
-		if code == 4 || code == 10 {
-			base := cache[(code-4)/6]
-			p := (pos - uint(base) - 3) & mask
-			if p+7 <= mask && p+7 < uint(len(data)) && !common.PairMayMatch(binary.LittleEndian.Uint64(data[p:]), data[cur], data[cur+1]) {
-				code += 5
-				continue
-			}
-		}
-		distance := common.ShortDistance(cache[:], code)
+	probe := data[cur+best]
+	for code := 0; code < 4; code++ {
+		distance := uint(cache[code])
 		if distance-1 >= maxDistance {
 			continue
 		}
 		prev := (pos - distance) & mask
-		if prev+best > mask || data[prev+best] != data[cur+best] {
+		if prev+best > mask || data[prev+best] != probe {
 			continue
 		}
 		length := common.FindMatchLengthWithLimit(data[prev:], data[cur:], limit)
@@ -59,7 +54,37 @@ func shortMatches(out *[common.NumDistanceShortCodes]shortMatch, cache [4]int, d
 			n++
 			best = length
 			if best >= limit || cur+best > mask {
-				break
+				return n
+			}
+			probe = data[cur+best]
+		}
+	}
+	for group := 0; group < 2; group++ {
+		base := cache[group]
+		p := (pos - uint(base) - 3) & mask
+		if p+7 <= mask && p+7 < uint(len(data)) && !common.PairMayMatch(binary.LittleEndian.Uint64(data[p:]), data[cur], data[cur+1]) {
+			continue
+		}
+		codeBase := uint(4 + group*6)
+		for i := range 6 {
+			distance := uint(base + shortDistanceOffsets[i])
+			if distance-1 >= maxDistance {
+				continue
+			}
+			prev := (pos - distance) & mask
+			if prev+best > mask || data[prev+best] != probe {
+				continue
+			}
+			length := common.FindMatchLengthWithLimit(data[prev:], data[cur:], limit)
+			if length > best {
+				code := codeBase + uint(i)
+				out[n] = shortMatch{distance, length, code}
+				n++
+				best = length
+				if best >= limit || cur+best > mask {
+					return n
+				}
+				probe = data[cur+best]
 			}
 		}
 	}
@@ -317,41 +342,43 @@ type posData struct {
 
 /* Maintains the smallest 8 cost difference together with their positions */
 type startPosQueue struct {
-	q_   [8]posData
-	idx_ uint
+	q_     [8]posData
+	order_ [8]uint8
+	len_   uint8
 }
 
 func initStartPosQueue(self *startPosQueue) {
-	self.idx_ = 0
+	self.len_ = 0
 }
 
 func startPosQueueSize(self *startPosQueue) uint {
-	return min(self.idx_, 8)
+	return uint(self.len_)
 }
 
 func startPosQueuePush(self *startPosQueue, posdata *posData) {
-	var offset uint = ^self.idx_ & 7
-	self.idx_++
-	var len uint = startPosQueueSize(self)
-	var i uint
-	var q []posData = self.q_[:]
-	q[offset] = *posdata
-
-	/* Restore the sorted order. In the list of |len| items at most |len - 1|
-	   adjacent element comparisons / swaps are required. */
-	for i = 1; i < len; i++ {
-		if q[offset&7].costdiff > q[(offset+1)&7].costdiff {
-			var tmp posData = q[offset&7]
-			q[offset&7] = q[(offset+1)&7]
-			q[(offset+1)&7] = tmp
-		}
-
-		offset++
+	n := int(self.len_)
+	slot := uint8(n)
+	count := n
+	if n == 8 {
+		slot = self.order_[7]
+		count = 7
+	} else {
+		self.len_ = uint8(n + 1)
 	}
+	self.q_[slot] = *posdata
+	ins := count
+	for i := 0; i < count; i++ {
+		if self.q_[self.order_[i]].costdiff >= posdata.costdiff {
+			ins = i
+			break
+		}
+	}
+	copy(self.order_[ins+1:count+1], self.order_[ins:count])
+	self.order_[ins] = slot
 }
 
 func startPosQueueAt(self *startPosQueue, k uint) *posData {
-	return &self.q_[(k-self.idx_)&7]
+	return &self.q_[self.order_[k]]
 }
 
 /* Returns the minimum possible copy length that can improve the cost of any */
@@ -476,6 +503,16 @@ var explicitCommands = func() [24][24]uint16 {
 	return table
 }()
 
+var lastDistanceCommands = func() [24][24]uint16 {
+	var table [24][24]uint16
+	for i := range table {
+		for j := range table[i] {
+			table[i][j] = CombineLengthCodes(uint16(i), uint16(j), true)
+		}
+	}
+	return table
+}()
+
 // updateNodes returns the longest copy that improved a destination cost.
 func updateNodes(
 	num_bytes uint,
@@ -509,9 +546,10 @@ func updateNodes(
 		queue,
 		nodes,
 	)
+	position_literal_cost := zopfliCostModelGetLiteralCosts(model, 0, pos)
 	{
 		var posdata *posData = startPosQueueAt(queue, 0)
-		var min_cost float32 = (posdata.cost + zopfliCostModelGetMinCostCmd(model) + zopfliCostModelGetLiteralCosts(model, posdata.pos, pos))
+		var min_cost float32 = (posdata.cost + zopfliCostModelGetMinCostCmd(model) + position_literal_cost - zopfliCostModelGetLiteralCosts(model, 0, posdata.pos))
 		min_len = computeMinimumCopyLength(min_cost, nodes, num_bytes, pos)
 	}
 
@@ -520,12 +558,18 @@ func updateNodes(
 	var cached [4]int
 	var short [common.NumDistanceShortCodes]shortMatch
 	var count int
-	for k = 0; k < max_iters && k < startPosQueueSize(queue); k++ {
+	queue_size := startPosQueueSize(queue)
+	num_direct := uint(params.Dist.Num_direct_distance_codes)
+	postfix_bits := uint(params.Dist.Distance_postfix_bits)
+	postfix_mask := (uint(1) << postfix_bits) - 1
+	direct_limit := uint(common.NumDistanceShortCodes) + num_direct
+	dist_extra_base := uint(1) << (postfix_bits + 2)
+	for k = 0; k < max_iters && k < queue_size; k++ {
 		var posdata *posData = startPosQueueAt(queue, k)
 		var start uint = posdata.pos
 		var inscode uint16 = GetInsertLengthCode(pos - start)
 		var start_costdiff float32 = posdata.costdiff
-		var base_cost float32 = start_costdiff + float32(GetInsertExtra(inscode)) + zopfliCostModelGetLiteralCosts(model, 0, pos)
+		var base_cost float32 = start_costdiff + float32(GetInsertExtra(inscode)) + position_literal_cost
 		if k == 0 || cached != posdata.distance_cache {
 			cached = posdata.distance_cache
 			count = shortMatches(&short, cached, ringbuffer, cur_ix, ringbuffer_mask, max_distance, min_len-1, max_len)
@@ -533,17 +577,22 @@ func updateNodes(
 		next := min_len
 		for _, match := range short[:count] {
 			distCost := base_cost + zopfliCostModelGetDistanceCost(model, match.code)
+			row := explicitCommands[inscode][:]
+			if match.code == 0 {
+				row = lastDistanceCommands[inscode][:]
+			}
 			for next <= match.length {
 				copycode := GetCopyLengthCode(next)
-				cmdcode := CombineLengthCodes(inscode, copycode, match.code == 0)
+				cmdcode := row[copycode]
 				tmp := distCost
 				if cmdcode < 128 {
 					tmp = base_cost
 				}
-				cost := tmp + float32(GetCopyExtra(copycode)) + zopfliCostModelGetCommandCost(model, cmdcode)
+				copyExtra := GetCopyExtra(copycode)
+				cost := tmp + float32(copyExtra) + zopfliCostModelGetCommandCost(model, cmdcode)
 				// Lengths in one prefix bucket have identical cost. Relax
 				// every destination but price the bucket only once.
-				end := min(match.length, uint(GetCopyBase(copycode))+(1<<GetCopyExtra(copycode))-1)
+				end := min(match.length, uint(GetCopyBase(copycode))+(1<<copyExtra)-1)
 				for ; next <= end; next++ {
 					if cost < nodes[pos+next].cost() {
 						updateZopfliNode(nodes, pos, start, next, next, match.distance, match.code+1, cost)
@@ -571,31 +620,48 @@ func updateNodes(
 				continue
 			}
 
+			distance_code := dist + common.NumDistanceShortCodes - 1
 			var symbol uint16
-			var extra uint32
-			common.PrefixEncodeCopyDistance(dist+common.NumDistanceShortCodes-1,
-				uint(params.Dist.Num_direct_distance_codes), uint(params.Dist.Distance_postfix_bits),
-				&symbol, &extra)
+			if distance_code < direct_limit {
+				symbol = uint16(distance_code)
+			} else {
+				d := dist_extra_base + distance_code - direct_limit
+				bucket := uint(common.Log2FloorNonZero(d)) - 1
+				prefix := (d >> bucket) & 1
+				nbits := bucket - postfix_bits
+				postfix := d & postfix_mask
+				symbol = uint16(nbits<<10 | (direct_limit + ((2*(nbits-1) + prefix) << postfix_bits) + postfix))
+			}
 			distCost := base_cost + float32(symbol>>10) + zopfliCostModelGetDistanceCost(model, uint(symbol&0x3ff))
 
 			// A dictionary transform can change the length encoded in
 			// the command. Only its full output is a legal destination.
-			if dictionary || length > max_zopfli_len {
-				next = length
-			}
-			for ; next <= length; next++ {
-				encoded := next
-				if dictionary {
-					encoded = BackwardMatchLengthCode(match)
-				}
+			if dictionary {
+				encoded := BackwardMatchLengthCode(match)
 				copyCode := GetCopyLengthCode(encoded)
 				command := explicitCommands[inscode][copyCode]
 				cost := distCost + float32(GetCopyExtra(copyCode)) + zopfliCostModelGetCommandCost(model, command)
-				if cost < nodes[pos+next].cost() {
-					updateZopfliNode(nodes, pos, start, next, encoded, dist, 0, cost)
-					result = max(result, next)
+				if cost < nodes[pos+length].cost() {
+					updateZopfliNode(nodes, pos, start, length, encoded, dist, 0, cost)
+					result = max(result, length)
+				}
+				next = length + 1
+				continue
+			}
+			startNext := next
+			if length > max_zopfli_len {
+				startNext = length
+			}
+			for n := startNext; n <= length; n++ {
+				copyCode := GetCopyLengthCode(n)
+				command := explicitCommands[inscode][copyCode]
+				cost := distCost + float32(GetCopyExtra(copyCode)) + zopfliCostModelGetCommandCost(model, command)
+				if cost < nodes[pos+n].cost() {
+					updateZopfliNode(nodes, pos, start, n, n, dist, 0, cost)
+					result = max(result, n)
 				}
 			}
+			next = length + 1
 		}
 	}
 

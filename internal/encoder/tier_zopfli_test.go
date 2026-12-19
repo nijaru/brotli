@@ -79,3 +79,31 @@ func TestShortMatchFrontier(t *testing.T) {
 		t.Fatalf("unexpected frontier: %v", got[:n])
 	}
 }
+
+func TestStartPosQueueOrder(t *testing.T) {
+	var q startPosQueue
+	initStartPosQueue(&q)
+	for pos, cost := range []float32{5, 1, 3, 2, 0, 8, 7, 4} {
+		startPosQueuePush(&q, &posData{pos: uint(pos), costdiff: cost})
+	}
+	if got := startPosQueueSize(&q); got != 8 {
+		t.Fatalf("size %d, want 8", got)
+	}
+	for i, want := range []float32{0, 1, 2, 3, 4, 5, 7, 8} {
+		if got := startPosQueueAt(&q, uint(i)).costdiff; got != want {
+			t.Fatalf("entry %d: got %v, want %v", i, got, want)
+		}
+	}
+	// Ties prefer the newer entry, matching the previous bubble insertion.
+	initStartPosQueue(&q)
+	for pos, cost := range []float32{5, 1, 3, 2} {
+		startPosQueuePush(&q, &posData{pos: uint(pos), costdiff: cost})
+	}
+	startPosQueuePush(&q, &posData{pos: 4, costdiff: 2})
+	if got := startPosQueueAt(&q, 1); got.pos != 4 || got.costdiff != 2 {
+		t.Fatalf("tie entry: got %+v", got)
+	}
+	if got := startPosQueueAt(&q, 2); got.pos != 3 || got.costdiff != 2 {
+		t.Fatalf("older tie entry: got %+v", got)
+	}
+}

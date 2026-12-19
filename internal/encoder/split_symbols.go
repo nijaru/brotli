@@ -17,7 +17,9 @@ type splitModel[T byte | uint16, H any] struct {
 const maxSplitModels = 100
 
 var literalModel = splitModel[byte, common.HistogramLiteral]{
-	common.NumLiteralSymbols, 544, maxSplitModels, 70, 28.1,
+	// Literal histograms drift more gradually; a higher switch penalty avoids
+	// over-fragmenting them and cuts split passes on JSON-like input.
+	common.NumLiteralSymbols, 544, maxSplitModels, 70, 40.0,
 	common.HistogramAddVectorLiteral,
 	func(h *common.HistogramLiteral) histogramView {
 		return histogramView{h.Data_[:], &h.Total_count_, &h.Bit_cost_}
@@ -176,20 +178,72 @@ func findSplitPath[T byte | uint16](data []T, ids []byte, k int, costs []float64
 	for i, symbol := range data {
 		row := costs[int(symbol)*k:][:k]
 		limit := penalty
-		if i <= 2000 {
-			limit *= 0.77 + 0.07*float64(i-1)/2000
+		if i < 2000 {
+			limit *= 0.77 + 0.07*float64(i)/2000
 		}
 
 		next := 1e99
 		var winner byte
-		for j, v := range row {
+		pos := uint32(i)
+		j := 0
+		for ; j+4 <= k; j += 4 {
+			d0 := cost[j] - best
+			b0 := start[j]
+			if d0 >= limit {
+				b0 = pos
+			}
+			start[j] = b0
+			v0 := row[j] + min(d0, limit)
+			cost[j] = v0
+
+			d1 := cost[j+1] - best
+			b1 := start[j+1]
+			if d1 >= limit {
+				b1 = pos
+			}
+			start[j+1] = b1
+			v1 := row[j+1] + min(d1, limit)
+			cost[j+1] = v1
+
+			d2 := cost[j+2] - best
+			b2 := start[j+2]
+			if d2 >= limit {
+				b2 = pos
+			}
+			start[j+2] = b2
+			v2 := row[j+2] + min(d2, limit)
+			cost[j+2] = v2
+
+			d3 := cost[j+3] - best
+			b3 := start[j+3]
+			if d3 >= limit {
+				b3 = pos
+			}
+			start[j+3] = b3
+			v3 := row[j+3] + min(d3, limit)
+			cost[j+3] = v3
+
+			if v0 < next {
+				next, winner = v0, byte(j)
+			}
+			if v1 < next {
+				next, winner = v1, byte(j+1)
+			}
+			if v2 < next {
+				next, winner = v2, byte(j+2)
+			}
+			if v3 < next {
+				next, winner = v3, byte(j+3)
+			}
+		}
+		for ; j < k; j++ {
 			delta := cost[j] - best
 			begin := start[j]
 			if delta >= limit {
 				begin = uint32(i)
 			}
 			start[j] = begin
-			v += min(delta, limit)
+			v := row[j] + min(delta, limit)
 			cost[j] = v
 			if v < next {
 				next, winner = v, byte(j)

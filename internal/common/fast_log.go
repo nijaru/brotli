@@ -17,9 +17,25 @@ func Log2FloorNonZero(n uint) uint32 {
 	return uint32(bits.Len(n)) - 1
 }
 
+// largeLog2Table caches exact logarithms for the window and histogram sizes
+// that dominate entropy and literal-cost estimation. Values below 256 keep
+// using the historical float32 table for identical cost decisions.
+const fastLog2Small = 256
+
+var largeLog2Table = func() [4096 - fastLog2Small]float64 {
+	var table [4096 - fastLog2Small]float64
+	for i := range table {
+		table[i] = math.Log2(float64(fastLog2Small + i))
+	}
+	return table
+}()
+
 func FastLog2(v uint) float64 {
-	if v < uint(len(KLog2Table)) {
+	if v < fastLog2Small {
 		return float64(KLog2Table[v])
+	}
+	if v < 4096 {
+		return largeLog2Table[v-fastLog2Small]
 	}
 
 	return math.Log2(float64(v))
