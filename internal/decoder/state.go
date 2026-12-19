@@ -165,7 +165,7 @@ type headerScratch struct {
 
 // memberStateTail holds the remaining per-member state after the command cache.
 type memberStateTail struct {
-	contextLookup          *[512]byte
+	contextLookup          common.ContextLUT
 	contextMapSlice        []byte
 	distHtreeByContext     [4]byte
 	trivialLiteralContext  int
@@ -215,7 +215,6 @@ type memberStateTail struct {
 	new_ringbufferSize        int
 	num_literalHtrees         uint32
 	dictionary                *common.Dictionary
-	transforms                *common.Transforms
 	trivialLiteralContexts    [8]uint32
 }
 
@@ -242,7 +241,6 @@ func decoderStateInit(s *Reader) {
 	s.symbolLists.Storage = s.symbolsListsArray[:]
 	s.symbolLists.Offset = common.HuffmanMaxCodeLength + 1
 	s.dictionary = common.GetDictionary()
-	s.transforms = common.GetTransforms()
 }
 
 func decoderStateMetablockBegin(s *Reader) {

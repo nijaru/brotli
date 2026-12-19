@@ -467,8 +467,7 @@ PostLiterals:
 		if i >= common.MinDictionaryWordLength && i <= common.MaxDictionaryWordLength {
 			address := distanceCode - maxDistance - 1
 			words := s.dictionary
-			trans := s.transforms
-			offset := int(s.dictionary.Offsets_by_length[i])
+			offset := int(words.Offsets_by_length[i])
 			shift := uint32(s.dictionary.Size_bits_by_length[i])
 			maskVal := int(common.BitMask(shift))
 			wordIdx := address & maskVal
@@ -480,13 +479,13 @@ PostLiterals:
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 				return decoderErrorDictionaryNotSet, true
 			}
-			if transformIdx < int(trans.Num_transforms) {
+			if transformIdx < common.NumTransforms {
 				word := words.Data[offset:]
 				wordLen := i
-				if transformIdx == int(trans.CutOffTransforms[0]) {
+				if transformIdx == 0 {
 					copy(ring[pos:], word[:uint(wordLen)])
 				} else {
-					wordLen = transformWord(ring[pos:], word, wordLen, trans, transformIdx)
+					wordLen = transformWord(ring[pos:], word, wordLen, transformIdx)
 				}
 				pos += wordLen
 				remaining -= wordLen

@@ -67,15 +67,10 @@ func TestDictionaryAndTransforms(t *testing.T) {
 		t.Fatal("Dictionary data is empty")
 	}
 
-	transforms := GetTransforms()
-	if transforms == nil {
-		t.Fatal("GetTransforms() returned nil")
-	}
-
 	// Test transform 0 (identity)
 	var dst [128]byte
 	word := []byte("test")
-	written := TransformDictionaryWord(dst[:], word, len(word), transforms, 0)
+	written := TransformDictionaryWord(dst[:], word, len(word), 0)
 	if written <= 0 {
 		t.Errorf("TransformDictionaryWord returned %d", written)
 	}

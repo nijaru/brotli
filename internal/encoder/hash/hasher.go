@@ -43,12 +43,6 @@ type Handle interface {
 	Store(data []byte, mask uint, ix uint)
 }
 
-const KCutoffTransformsCount uint32 = 10
-
-/*   0,  12,   27,    23,    42,    63,    56,    48,    59,    64 */
-/* 0+0, 4+8, 8+19, 12+11, 16+26, 20+43, 24+32, 28+20, 32+27, 36+28 */
-const KCutoffTransforms uint64 = 0x071B520ADA2D3200
-
 type SearchResult struct {
 	Len            uint
 	Distance       uint
@@ -119,10 +113,10 @@ func (h *hasherCommon) searchDictionary(dict *common.EncoderDictionary, data []b
 		}
 		matched := common.FindMatchLengthWithLimit(data, word, length)
 		cut := length - matched
-		if cut >= uint(dict.CutoffTransformsCount) {
+		if cut >= uint(len(common.CutoffTransforms)) {
 			continue
 		}
-		transform := cut<<2 + uint(dict.CutoffTransforms>>(cut*6)&63)
+		transform := uint(common.CutoffTransforms[cut])
 		distance := back + 1 + id + (transform << words.Size_bits_by_length[length])
 		if distance > maxDistance {
 			continue

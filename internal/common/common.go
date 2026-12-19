@@ -130,11 +130,9 @@ type EncoderParams struct {
 }
 
 type EncoderDictionary struct {
-	Words                 *Dictionary
-	CutoffTransformsCount uint32
-	CutoffTransforms      uint64
-	Hash_table            []uint16
-	Buckets               []uint16
+	Words      *Dictionary
+	Hash_table []uint16
+	Buckets    []uint16
 }
 
 func Assert(cond bool) {

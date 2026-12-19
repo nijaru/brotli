@@ -1276,7 +1276,7 @@ func prepareLiteralDecoding(s *Reader) {
 		}
 	}
 	context_mode = s.contextModes[block_type] & 3
-	s.contextLookup = (*[512]byte)(common.GetContextLUT(int(context_mode)))
+	s.contextLookup = common.GetContextLUT(int(context_mode))
 }
 
 // A block switch replaces the active table for just one alphabet.
@@ -1864,7 +1864,7 @@ func checkInputAmountMaybeSafe(safe int, br *common.BitReader, num uint) bool {
 // Only nontrivial blocks use the two-byte context. The LUT produces
 // six-bit indices into the preselected literal trees.
 func (s *Reader) literalTable(p1, p2 byte) []common.HuffmanCode {
-	ctx := common.GetContext(p1, p2, s.contextLookup[:])
+	ctx := common.GetContext(p1, p2, s.contextLookup)
 	return s.literalContextTables[ctx&63][:]
 }
 
@@ -2198,7 +2198,6 @@ CommandPostDecodeLiterals:
 		if i >= common.MinDictionaryWordLength && i <= common.MaxDictionaryWordLength {
 			var address int = s.distanceCode - s.maxDistance - 1
 			var words *common.Dictionary = s.dictionary
-			var trans *common.Transforms = s.transforms
 			var offset int = int(s.dictionary.Offsets_by_length[i])
 			var shift uint32 = uint32(s.dictionary.Size_bits_by_length[i])
 			var mask_val int = int(common.BitMask(shift))
@@ -2213,13 +2212,13 @@ CommandPostDecodeLiterals:
 				return decoderErrorDictionaryNotSet
 			}
 
-			if transform_idx < int(trans.Num_transforms) {
+			if transform_idx < common.NumTransforms {
 				word := words.Data[offset:]
 				var len int = i
-				if transform_idx == int(trans.CutOffTransforms[0]) {
+				if transform_idx == 0 {
 					copy(ringbuffer[pos:], word[:uint(len)])
 				} else {
-					len = transformWord(ringbuffer[pos:], word, len, trans, transform_idx)
+					len = transformWord(ringbuffer[pos:], word, len, transform_idx)
 				}
 
 				pos += int(len)
@@ -2290,12 +2289,12 @@ saveStateAndReturn:
 
 // A dictionary transform can expand before the decoder knows its length.
 // Stage only the tail of linear output, which has no write-ahead space.
-func transformWord(dst, word []byte, n int, trans *common.Transforms, index int) int {
+func transformWord(dst, word []byte, n, index int) int {
 	if len(dst) >= int(kRingBufferWriteAheadSlack) {
-		return common.TransformDictionaryWord(dst, word, n, trans, index)
+		return common.TransformDictionaryWord(dst, word, n, index)
 	}
 	var tmp [kRingBufferWriteAheadSlack]byte
-	size := common.TransformDictionaryWord(tmp[:], word, n, trans, index)
+	size := common.TransformDictionaryWord(tmp[:], word, n, index)
 	copy(dst, tmp[:size])
 	return size
 }

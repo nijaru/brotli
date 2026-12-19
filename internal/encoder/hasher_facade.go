@@ -11,14 +11,12 @@ type (
 )
 
 const (
-	ScoreBase              = hash.ScoreBase
-	ScorePerBit            = hash.ScorePerBit
-	dualIndexType          = hash.DualIndex
-	phraseIndexType        = hash.PhraseIndex
-	MaxNumMatchesH10       = hash.MaxNumMatchesH10
-	KHashMul32             = hash.KHashMul32
-	KCutoffTransformsCount = hash.KCutoffTransformsCount
-	KCutoffTransforms      = hash.KCutoffTransforms
+	ScoreBase        = hash.ScoreBase
+	ScorePerBit      = hash.ScorePerBit
+	dualIndexType    = hash.DualIndex
+	phraseIndexType  = hash.PhraseIndex
+	MaxNumMatchesH10 = hash.MaxNumMatchesH10
+	KHashMul32       = hash.KHashMul32
 )
 
 var (

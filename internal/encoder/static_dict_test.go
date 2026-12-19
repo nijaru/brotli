@@ -8,44 +8,37 @@ import (
 )
 
 func TestStaticDictionarySearchAndTransforms(t *testing.T) {
-	dict := common.EncoderDictionary{}
+	var dict common.EncoderDictionary
 	initEncoderDictionary(&dict)
 	words := dict.Words
-	base := words.Data[words.Offsets_by_length[4] : words.Offsets_by_length[4]+4]
-	if string(base) != "time" {
-		t.Fatalf("unexpected first four-byte dictionary word %q", base)
-	}
-	for _, tc := range []struct {
-		data string
-		len  int
-	}{
-		{"time", 4},
-		{"time ", 5},
-		{"time.", 5},
-		{"time,", 5},
-		{"time'", 5},
+	for _, text := range []string{
+		"time", "time ", "time.", "time,", "time'", "time and ", "Time ",
+		" time,", ".time(", " Time ", " the time of the ", ".com/time",
+		"e time ", "s time ", ", time ", "\u00a0time", "transformation ",
 	} {
-		data := []byte(tc.data + strings.Repeat(" ", 24))
-		var matches [common.MaxStaticDictionaryMatchLen + 1]uint32
-		if !common.FindAllStaticDictionaryMatches(&dict, data, 4, uint(len(data)), matches[:]) {
-			t.Fatalf("%q: no dictionary match", tc.data)
-		}
-		if tc.len < len(matches) && matches[tc.len] == common.KInvalidMatch {
-			t.Fatalf("%q: missing length %d match", tc.data, tc.len)
-		}
-	}
-	// Longer dictionary words exercise omit-last/prefix/suffix transforms
-	// and every transform id must stay within the caller's buffer.
-	long := []byte("transformation")
-	if !common.FindAllStaticDictionaryMatches(&dict, append(long, ' '), 4, uint(len(long)+1), make([]uint32, common.MaxStaticDictionaryMatchLen+1)) {
-		t.Fatal("transformation: no dictionary match")
-	}
-	trans := common.GetTransforms()
-	for i := 0; i < int(trans.Num_transforms); i++ {
-		var out [128]byte
-		n := common.TransformDictionaryWord(out[:], long, len(long), trans, i)
-		if n < 0 || n > len(out) {
-			t.Fatalf("transform %d produced %d bytes", i, n)
+		// Search the exact input and each shorter logical limit. No padding
+		// is required, and bytes past the limit must not complete a suffix.
+		data := []byte(text)
+		for limit := len(data); limit >= 4; limit-- {
+			var matches [common.MaxStaticDictionaryMatchLen + 1]uint32
+			common.FindAllStaticDictionaryMatches(&dict, data, 4, uint(limit), matches[:])
+			if limit == len(data) && matches[limit] == common.KInvalidMatch {
+				t.Fatalf("%q: missing full match", text)
+			}
+			for length, match := range matches {
+				if match == common.KInvalidMatch {
+					continue
+				}
+				base := match & 31
+				count := uint32(1) << words.Size_bits_by_length[base]
+				id := match >> 5
+				start := words.Offsets_by_length[base] + base*(id%count)
+				var out [common.MaxStaticDictionaryMatchLen + 1]byte
+				n := common.TransformDictionaryWord(out[:], words.Data[start:], int(base), int(id/count))
+				if n != length || !strings.HasPrefix(text[:limit], string(out[:n])) {
+					t.Fatalf("%q: length %d match decoded as %q", text[:limit], length, out[:n])
+				}
+			}
 		}
 	}
 }

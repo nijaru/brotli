@@ -104,15 +104,14 @@ func TestOverlappingBlockInput(t *testing.T) {
 }
 
 func TestTransformTail(t *testing.T) {
-	trans := common.GetTransforms()
 	word := []byte("transformation")
-	for index := 0; index < int(trans.Num_transforms); index++ {
+	for index := 0; index < common.NumTransforms; index++ {
 		var want [kRingBufferWriteAheadSlack]byte
-		n := common.TransformDictionaryWord(want[:], word, len(word), trans, index)
+		n := common.TransformDictionaryWord(want[:], word, len(word), index)
 		for limit := 0; limit <= n; limit++ {
 			var dst [kRingBufferWriteAheadSlack + 1]byte
 			dst[limit] = 0xa5
-			got := transformWord(dst[:limit], word, len(word), trans, index)
+			got := transformWord(dst[:limit], word, len(word), index)
 			if got != n || !bytes.Equal(dst[:limit], want[:limit]) || dst[limit] != 0xa5 {
 				t.Fatalf("transform %d limit %d: got %d, want %d", index, limit, got, n)
 			}

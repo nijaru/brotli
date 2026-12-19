@@ -10,8 +10,6 @@ import (
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 */
 
-/* Class to model the static dictionary. */
-
 const MaxStaticDictionaryMatchLen = 37
 
 const KInvalidMatch uint32 = 0
@@ -36,634 +34,184 @@ func addMatch(distance uint, len uint, len_code uint, matches []uint32) {
 	}
 }
 
-func isMatch(d *Dictionary, w DictWord, data []byte, max_length uint) bool {
-	if uint(w.Len) > max_length {
-		return false
-	} else {
-		var offset uint = uint(d.Offsets_by_length[w.Len]) + uint(w.Len)*uint(w.Idx)
-		var dict []byte = d.Data[offset:]
-		if w.Transform == 0 {
-			/* Match against base dictionary word. */
-			return FindMatchLengthWithLimit(dict, data, uint(w.Len)) == uint(w.Len)
-		} else if w.Transform == 10 {
-			/* Match against uppercase first transform.
-			   Note that there are only ASCII uppercase words in the lookup table. */
-			return dict[0] >= 'a' && dict[0] <= 'z' && (dict[0]^32) == data[0] && FindMatchLengthWithLimit(dict[1:], data[1:], uint(w.Len)-1) == uint(w.Len-1)
-		} else {
-			/* Match against uppercase all transform.
-			   Note that there are only ASCII uppercase words in the lookup table. */
-			var i uint
-			for i = 0; i < uint(w.Len); i++ {
-				if dict[i] >= 'a' && dict[i] <= 'z' {
-					if (dict[i] ^ 32) != data[i] {
-						return false
-					}
-				} else {
-					if dict[i] != data[i] {
-						return false
-					}
-				}
-			}
+// The dictionary hash indexes the word without affixes. Group suffixes
+// by first byte so a match need only check a few of the RFC transforms.
+// Transform zero is the identity and ends each list.
+var suffixIndex = func() (index struct {
+	first [256]byte
+	next  [len(transforms)]byte
+}) {
+	for i, t := range transforms {
+		if len(t.prefix) > 1 || t.suffix == "" || (t.kind != TransformIdentity && t.kind != TransformUppercaseFirst && t.kind != TransformUppercaseAll) {
+			continue
+		}
+		b := t.suffix[0]
+		index.next[i], index.first[b] = index.first[b], byte(i)
+	}
+	return index
+}()
 
-			return true
+func matchSuffixes(prefix string, kind byte, tail []byte, id, n, l uint, matches []uint32) {
+	if len(tail) == 0 {
+		return
+	}
+	for i := suffixIndex.first[tail[0]]; i != 0; i = suffixIndex.next[i] {
+		t := &transforms[i]
+		if t.kind == kind && t.prefix == prefix && len(tail) >= len(t.suffix) && string(tail[:len(t.suffix)]) == t.suffix {
+			addMatch(id+uint(i)*n, l+uint(len(prefix)+len(t.suffix)), l, matches)
 		}
 	}
 }
 
-func FindAllStaticDictionaryMatches(
-	d *EncoderDictionary,
-	data []byte,
-	min_length uint,
-	max_length uint,
-	matches []uint32,
-) bool {
-	var has_found_match bool = false
-	var s []byte
-	{
-		var offset uint = uint(d.Buckets[hash(data)])
-		var end bool = offset == 0
-		for !end {
-			w := StaticDictionaryWords[offset]
-			offset++
-			var l uint = uint(w.Len) & 0x1F
-			var n uint = uint(1) << d.Words.Size_bits_by_length[l]
-			var id uint = uint(w.Idx)
-			end = !(w.Len&0x80 == 0)
-			w.Len = byte(l)
-			if w.Transform == 0 {
-				var offset uint = uint(d.Words.Offsets_by_length[l]) + l*id
-				var matchlen uint = FindMatchLengthWithLimit(d.Words.Data[offset:], data, min(l, max_length))
-				var minlen uint
-				var maxlen uint
-				var len uint
-
-				/* Transform "" + BROTLI_TRANSFORM_IDENTITY + "" */
-				if matchlen == l {
-					addMatch(id, l, l, matches)
-					has_found_match = true
-				}
-
-				/* Transforms "" + BROTLI_TRANSFORM_OMIT_LAST_1 + "" and
-				   "" + BROTLI_TRANSFORM_OMIT_LAST_1 + "ing " */
-				if matchlen >= l-1 {
-					addMatch(id+12*n, l-1, l, matches)
-					if l+2 < max_length && data[l-1] == 'i' && data[l] == 'n' && data[l+1] == 'g' &&
-						data[l+2] == ' ' {
-						addMatch(id+49*n, l+3, l, matches)
-					}
-
-					has_found_match = true
-				}
-
-				/* Transform "" + BROTLI_TRANSFORM_OMIT_LAST_# + "" (# = 2 .. 9) */
-				minlen = min_length
-
-				if l > 9 {
-					if minlen < l-9 {
-						minlen = l - 9
-					}
-				}
-				maxlen = matchlen
-				if maxlen > l-2 {
-					maxlen = l - 2
-				}
-				for len = minlen; len <= maxlen; len++ {
-					var cut uint = l - len
-					var transform_id uint = (cut << 2) + uint((d.CutoffTransforms>>(cut*6))&0x3F)
-					addMatch(id+transform_id*n, uint(len), l, matches)
-					has_found_match = true
-				}
-
-				if matchlen < l || l+6 >= max_length {
-					continue
-				}
-
-				s = data[l:]
-
-				/* Transforms "" + BROTLI_TRANSFORM_IDENTITY + <suffix> */
-				if s[0] == ' ' {
-					addMatch(id+n, l+1, l, matches)
-					if s[1] == 'a' {
-						if s[2] == ' ' {
-							addMatch(id+28*n, l+3, l, matches)
-						} else if s[2] == 's' {
-							if s[3] == ' ' {
-								addMatch(id+46*n, l+4, l, matches)
-							}
-						} else if s[2] == 't' {
-							if s[3] == ' ' {
-								addMatch(id+60*n, l+4, l, matches)
-							}
-						} else if s[2] == 'n' {
-							if s[3] == 'd' && s[4] == ' ' {
-								addMatch(id+10*n, l+5, l, matches)
-							}
-						}
-					} else if s[1] == 'b' {
-						if s[2] == 'y' && s[3] == ' ' {
-							addMatch(id+38*n, l+4, l, matches)
-						}
-					} else if s[1] == 'i' {
-						if s[2] == 'n' {
-							if s[3] == ' ' {
-								addMatch(id+16*n, l+4, l, matches)
-							}
-						} else if s[2] == 's' {
-							if s[3] == ' ' {
-								addMatch(id+47*n, l+4, l, matches)
-							}
-						}
-					} else if s[1] == 'f' {
-						if s[2] == 'o' {
-							if s[3] == 'r' && s[4] == ' ' {
-								addMatch(id+25*n, l+5, l, matches)
-							}
-						} else if s[2] == 'r' {
-							if s[3] == 'o' && s[4] == 'm' && s[5] == ' ' {
-								addMatch(id+37*n, l+6, l, matches)
-							}
-						}
-					} else if s[1] == 'o' {
-						if s[2] == 'f' {
-							if s[3] == ' ' {
-								addMatch(id+8*n, l+4, l, matches)
-							}
-						} else if s[2] == 'n' {
-							if s[3] == ' ' {
-								addMatch(id+45*n, l+4, l, matches)
-							}
-						}
-					} else if s[1] == 'n' {
-						if s[2] == 'o' && s[3] == 't' && s[4] == ' ' {
-							addMatch(id+80*n, l+5, l, matches)
-						}
-					} else if s[1] == 't' {
-						if s[2] == 'h' {
-							if s[3] == 'e' {
-								if s[4] == ' ' {
-									addMatch(id+5*n, l+5, l, matches)
-								}
-							} else if s[3] == 'a' {
-								if s[4] == 't' && s[5] == ' ' {
-									addMatch(id+29*n, l+6, l, matches)
-								}
-							}
-						} else if s[2] == 'o' {
-							if s[3] == ' ' {
-								addMatch(id+17*n, l+4, l, matches)
-							}
-						}
-					} else if s[1] == 'w' {
-						if s[2] == 'i' && s[3] == 't' && s[4] == 'h' && s[5] == ' ' {
-							addMatch(id+35*n, l+6, l, matches)
-						}
-					}
-				} else if s[0] == '"' {
-					addMatch(id+19*n, l+1, l, matches)
-					if s[1] == '>' {
-						addMatch(id+21*n, l+2, l, matches)
-					}
-				} else if s[0] == '.' {
-					addMatch(id+20*n, l+1, l, matches)
-					if s[1] == ' ' {
-						addMatch(id+31*n, l+2, l, matches)
-						if s[2] == 'T' && s[3] == 'h' {
-							if s[4] == 'e' {
-								if s[5] == ' ' {
-									addMatch(id+43*n, l+6, l, matches)
-								}
-							} else if s[4] == 'i' {
-								if s[5] == 's' && s[6] == ' ' {
-									addMatch(id+75*n, l+7, l, matches)
-								}
-							}
-						}
-					}
-				} else if s[0] == ',' {
-					addMatch(id+76*n, l+1, l, matches)
-					if s[1] == ' ' {
-						addMatch(id+14*n, l+2, l, matches)
-					}
-				} else if s[0] == '\n' {
-					addMatch(id+22*n, l+1, l, matches)
-					if s[1] == '\t' {
-						addMatch(id+50*n, l+2, l, matches)
-					}
-				} else if s[0] == ']' {
-					addMatch(id+24*n, l+1, l, matches)
-				} else if s[0] == '\'' {
-					addMatch(id+36*n, l+1, l, matches)
-				} else if s[0] == ':' {
-					addMatch(id+51*n, l+1, l, matches)
-				} else if s[0] == '(' {
-					addMatch(id+57*n, l+1, l, matches)
-				} else if s[0] == '=' {
-					if s[1] == '"' {
-						addMatch(id+70*n, l+2, l, matches)
-					} else if s[1] == '\'' {
-						addMatch(id+86*n, l+2, l, matches)
-					}
-				} else if s[0] == 'a' {
-					if s[1] == 'l' && s[2] == ' ' {
-						addMatch(id+84*n, l+3, l, matches)
-					}
-				} else if s[0] == 'e' {
-					if s[1] == 'd' {
-						if s[2] == ' ' {
-							addMatch(id+53*n, l+3, l, matches)
-						}
-					} else if s[1] == 'r' {
-						if s[2] == ' ' {
-							addMatch(id+82*n, l+3, l, matches)
-						}
-					} else if s[1] == 's' {
-						if s[2] == 't' && s[3] == ' ' {
-							addMatch(id+95*n, l+4, l, matches)
-						}
-					}
-				} else if s[0] == 'f' {
-					if s[1] == 'u' && s[2] == 'l' && s[3] == ' ' {
-						addMatch(id+90*n, l+4, l, matches)
-					}
-				} else if s[0] == 'i' {
-					if s[1] == 'v' {
-						if s[2] == 'e' && s[3] == ' ' {
-							addMatch(id+92*n, l+4, l, matches)
-						}
-					} else if s[1] == 'z' {
-						if s[2] == 'e' && s[3] == ' ' {
-							addMatch(id+100*n, l+4, l, matches)
-						}
-					}
-				} else if s[0] == 'l' {
-					if s[1] == 'e' {
-						if s[2] == 's' && s[3] == 's' && s[4] == ' ' {
-							addMatch(id+93*n, l+5, l, matches)
-						}
-					} else if s[1] == 'y' {
-						if s[2] == ' ' {
-							addMatch(id+61*n, l+3, l, matches)
-						}
-					}
-				} else if s[0] == 'o' {
-					if s[1] == 'u' && s[2] == 's' && s[3] == ' ' {
-						addMatch(id+106*n, l+4, l, matches)
-					}
-				}
-			} else {
-				var is_all_caps bool = (w.Transform != TransformUppercaseFirst)
-
-				if !isMatch(d.Words, w, data, max_length) {
-					continue
-				}
-
-				/* Transform "" + kUppercase{First,All} + "" */
-				var tmp int
-				if is_all_caps {
-					tmp = 44
-				} else {
-					tmp = 9
-				}
-				addMatch(id+uint(tmp)*n, l, l, matches)
-
-				has_found_match = true
-				if l+1 >= max_length {
-					continue
-				}
-
-				/* Transforms "" + kUppercase{First,All} + <suffix> */
-				s = data[l:]
-
-				if s[0] == ' ' {
-					var tmp int
-					if is_all_caps {
-						tmp = 68
-					} else {
-						tmp = 4
-					}
-					addMatch(id+uint(tmp)*n, l+1, l, matches)
-				} else if s[0] == '"' {
-					var tmp int
-					if is_all_caps {
-						tmp = 87
-					} else {
-						tmp = 66
-					}
-					addMatch(id+uint(tmp)*n, l+1, l, matches)
-					if s[1] == '>' {
-						var tmp int
-						if is_all_caps {
-							tmp = 97
-						} else {
-							tmp = 69
-						}
-						addMatch(id+uint(tmp)*n, l+2, l, matches)
-					}
-				} else if s[0] == '.' {
-					var tmp int
-					if is_all_caps {
-						tmp = 101
-					} else {
-						tmp = 79
-					}
-					addMatch(id+uint(tmp)*n, l+1, l, matches)
-					if s[1] == ' ' {
-						var tmp int
-						if is_all_caps {
-							tmp = 114
-						} else {
-							tmp = 88
-						}
-						addMatch(id+uint(tmp)*n, l+2, l, matches)
-					}
-				} else if s[0] == ',' {
-					var tmp int
-					if is_all_caps {
-						tmp = 112
-					} else {
-						tmp = 99
-					}
-					addMatch(id+uint(tmp)*n, l+1, l, matches)
-					if s[1] == ' ' {
-						var tmp int
-						if is_all_caps {
-							tmp = 107
-						} else {
-							tmp = 58
-						}
-						addMatch(id+uint(tmp)*n, l+2, l, matches)
-					}
-				} else if s[0] == '\'' {
-					var tmp int
-					if is_all_caps {
-						tmp = 94
-					} else {
-						tmp = 74
-					}
-					addMatch(id+uint(tmp)*n, l+1, l, matches)
-				} else if s[0] == '(' {
-					var tmp int
-					if is_all_caps {
-						tmp = 113
-					} else {
-						tmp = 78
-					}
-					addMatch(id+uint(tmp)*n, l+1, l, matches)
-				} else if s[0] == '=' {
-					if s[1] == '"' {
-						var tmp int
-						if is_all_caps {
-							tmp = 105
-						} else {
-							tmp = 104
-						}
-						addMatch(id+uint(tmp)*n, l+2, l, matches)
-					} else if s[1] == '\'' {
-						var tmp int
-						if is_all_caps {
-							tmp = 116
-						} else {
-							tmp = 108
-						}
-						addMatch(id+uint(tmp)*n, l+2, l, matches)
-					}
-				}
+// Only ASCII case transformations appear in the encoder's lookup table.
+func isMatch(d *Dictionary, w DictWord, data []byte, limit uint) bool {
+	l := uint(w.Len)
+	if l > limit {
+		return false
+	}
+	offset := uint(d.Offsets_by_length[l]) + l*uint(w.Idx)
+	word := d.Data[offset : offset+l]
+	switch w.Transform {
+	case TransformIdentity:
+		return string(word) == string(data[:l])
+	case TransformUppercaseFirst:
+		return word[0] >= 'a' && word[0] <= 'z' && word[0]^32 == data[0] && string(word[1:]) == string(data[1:l])
+	default:
+		for i, b := range word {
+			if b >= 'a' && b <= 'z' {
+				b ^= 32
 			}
+			if b != data[i] {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// FindAllStaticDictionaryMatches records the cheapest dictionary reference
+// for each length. The hash covers the first four bytes of the word, so
+// prefixes require a separate lookup after skipping the prefix.
+func FindAllStaticDictionaryMatches(d *EncoderDictionary, data []byte, minLength, limit uint, matches []uint32) bool {
+	if limit < 4 {
+		return false
+	}
+	data = data[:limit]
+	found := false
+	for offset := d.Buckets[hash(data)]; offset != 0; {
+		w := nextWord(&offset)
+		l, id := uint(w.Len), uint(w.Idx)
+		n := uint(1) << d.Words.Size_bits_by_length[l]
+		if w.Transform != TransformIdentity {
+			if !isMatch(d.Words, w, data, limit) {
+				continue
+			}
+			transform := uint(9)
+			if w.Transform == TransformUppercaseAll {
+				transform = 44
+			}
+			addMatch(id+transform*n, l, l, matches)
+			matchSuffixes("", w.Transform, data[l:], id, n, l, matches)
+			found = true
+			continue
+		}
+
+		start := uint(d.Words.Offsets_by_length[l]) + l*id
+		matched := FindMatchLengthWithLimit(d.Words.Data[start:], data, min(l, limit))
+		if matched == l {
+			addMatch(id, l, l, matches)
+			matchSuffixes("", TransformIdentity, data[l:], id, n, l, matches)
+			found = true
+		}
+		// Transform 49 replaces the last letter with "ing ".
+		if matched >= l-1 && limit >= l+3 && string(data[l-1:l+3]) == "ing " {
+			addMatch(id+49*n, l+3, l, matches)
+			found = true
+		}
+		for cut := max(1, l-matched); cut <= TransformOmitLast9 && cut+minLength <= l; cut++ {
+			addMatch(id+uint(CutoffTransforms[cut])*n, l-cut, l, matches)
+			found = true
 		}
 	}
 
-	/* Transforms with prefixes " " and "." */
-	if max_length >= 5 && (data[0] == ' ' || data[0] == '.') {
-		var is_space bool = (data[0] == ' ')
-		var offset uint = uint(d.Buckets[hash(data[1:])])
-		var end bool = offset == 0
-		for !end {
-			w := StaticDictionaryWords[offset]
-			offset++
-			var l uint = uint(w.Len) & 0x1F
-			var n uint = uint(1) << d.Words.Size_bits_by_length[l]
-			var id uint = uint(w.Idx)
-			end = !(w.Len&0x80 == 0)
-			w.Len = byte(l)
-			if w.Transform == 0 {
-				var s []byte
-				if !isMatch(d.Words, w, data[1:], max_length-1) {
-					continue
-				}
-
-				/* Transforms " " + BROTLI_TRANSFORM_IDENTITY + "" and
-				   "." + BROTLI_TRANSFORM_IDENTITY + "" */
-				var tmp int
-				if is_space {
-					tmp = 6
-				} else {
-					tmp = 32
-				}
-				addMatch(id+uint(tmp)*n, l+1, l, matches)
-
-				has_found_match = true
-				if l+2 >= max_length {
-					continue
-				}
-
-				s = data[l+1:]
-
-				if s[0] == ' ' {
-					var tmp int
-					if is_space {
-						tmp = 2
-					} else {
-						tmp = 77
-					}
-					addMatch(id+uint(tmp)*n, l+2, l, matches)
-				} else if s[0] == '(' {
-					var tmp int
-					if is_space {
-						tmp = 89
-					} else {
-						tmp = 67
-					}
-					addMatch(id+uint(tmp)*n, l+2, l, matches)
-				} else if is_space {
-					if s[0] == ',' {
-						addMatch(id+103*n, l+2, l, matches)
-						if s[1] == ' ' {
-							addMatch(id+33*n, l+3, l, matches)
-						}
-					} else if s[0] == '.' {
-						addMatch(id+71*n, l+2, l, matches)
-						if s[1] == ' ' {
-							addMatch(id+52*n, l+3, l, matches)
-						}
-					} else if s[0] == '=' {
-						if s[1] == '"' {
-							addMatch(id+81*n, l+3, l, matches)
-						} else if s[1] == '\'' {
-							addMatch(id+98*n, l+3, l, matches)
-						}
-					}
-				}
-			} else if is_space {
-				var is_all_caps bool = (w.Transform != TransformUppercaseFirst)
-
-				var s []byte
-				if !isMatch(d.Words, w, data[1:], max_length-1) {
-					continue
-				}
-
-				/* Transforms " " + kUppercase{First,All} + "" */
-				var tmp int
-				if is_all_caps {
-					tmp = 85
-				} else {
-					tmp = 30
-				}
-				addMatch(id+uint(tmp)*n, l+1, l, matches)
-
-				has_found_match = true
-				if l+2 >= max_length {
-					continue
-				}
-
-				/* Transforms " " + kUppercase{First,All} + <suffix> */
-				s = data[l+1:]
-
-				if s[0] == ' ' {
-					var tmp int
-					if is_all_caps {
-						tmp = 83
-					} else {
-						tmp = 15
-					}
-					addMatch(id+uint(tmp)*n, l+2, l, matches)
-				} else if s[0] == ',' {
-					if !is_all_caps {
-						addMatch(id+109*n, l+2, l, matches)
-					}
-
-					if s[1] == ' ' {
-						var tmp int
-						if is_all_caps {
-							tmp = 111
-						} else {
-							tmp = 65
-						}
-						addMatch(id+uint(tmp)*n, l+3, l, matches)
-					}
-				} else if s[0] == '.' {
-					var tmp int
-					if is_all_caps {
-						tmp = 115
-					} else {
-						tmp = 96
-					}
-					addMatch(id+uint(tmp)*n, l+2, l, matches)
-					if s[1] == ' ' {
-						var tmp int
-						if is_all_caps {
-							tmp = 117
-						} else {
-							tmp = 91
-						}
-						addMatch(id+uint(tmp)*n, l+3, l, matches)
-					}
-				} else if s[0] == '=' {
-					if s[1] == '"' {
-						var tmp int
-						if is_all_caps {
-							tmp = 110
-						} else {
-							tmp = 118
-						}
-						addMatch(id+uint(tmp)*n, l+3, l, matches)
-					} else if s[1] == '\'' {
-						var tmp int
-						if is_all_caps {
-							tmp = 119
-						} else {
-							tmp = 120
-						}
-						addMatch(id+uint(tmp)*n, l+3, l, matches)
-					}
-				}
-			}
+	if limit >= 5 && (data[0] == ' ' || data[0] == '.') {
+		found = matchPrefixed(d, data, 1, matches) || found
+	}
+	if limit >= 6 {
+		switch string(data[:2]) {
+		case "e ", "s ", ", ", "\u00a0":
+			found = matchPrefixed(d, data, 2, matches) || found
 		}
 	}
+	if limit >= 9 && (string(data[:5]) == " the " || string(data[:5]) == ".com/") {
+		found = matchPrefixed(d, data, 5, matches) || found
+	}
+	return found
+}
 
-	if max_length >= 6 {
-		/* Transforms with prefixes "e ", "s ", ", " and "\xC2\xA0" */
-		if (data[1] == ' ' && (data[0] == 'e' || data[0] == 's' || data[0] == ',')) ||
-			(data[0] == 0xC2 && data[1] == 0xA0) {
-			var offset uint = uint(d.Buckets[hash(data[2:])])
-			var end bool = offset == 0
-			for !end {
-				w := StaticDictionaryWords[offset]
-				offset++
-				var l uint = uint(w.Len) & 0x1F
-				var n uint = uint(1) << d.Words.Size_bits_by_length[l]
-				var id uint = uint(w.Idx)
-				end = !(w.Len&0x80 == 0)
-				w.Len = byte(l)
-				if w.Transform == 0 && isMatch(d.Words, w, data[2:], max_length-2) {
-					if data[0] == 0xC2 {
-						addMatch(id+102*n, l+2, l, matches)
-						has_found_match = true
-					} else if l+2 < max_length && data[l+2] == ' ' {
-						var t uint = 13
-						if data[0] == 'e' {
-							t = 18
-						} else if data[0] == 's' {
-							t = 7
-						}
-						addMatch(id+t*n, l+3, l, matches)
-						has_found_match = true
-					}
+// The high bit marks the last word in a hash bucket.
+func nextWord(offset *uint16) DictWord {
+	w := StaticDictionaryWords[*offset]
+	*offset++
+	if w.Len&0x80 != 0 {
+		*offset = 0
+	}
+	w.Len &= 0x1f
+	return w
+}
+
+func matchPrefixed(d *EncoderDictionary, data []byte, skip uint, matches []uint32) bool {
+	found := false
+	body := data[skip:]
+	for offset := d.Buckets[hash(body)]; offset != 0; {
+		w := nextWord(&offset)
+		if w.Transform != TransformIdentity && !(skip == 1 && data[0] == ' ') {
+			continue
+		}
+		if !isMatch(d.Words, w, body, uint(len(body))) {
+			continue
+		}
+		l, id := uint(w.Len), uint(w.Idx)
+		n := uint(1) << d.Words.Size_bits_by_length[l]
+		tail := body[l:]
+		var transform uint
+		switch string(data[:skip]) {
+		case " ":
+			transform = 6
+			if w.Transform == TransformUppercaseFirst {
+				transform = 30
+			} else if w.Transform == TransformUppercaseAll {
+				transform = 85
+			}
+			matchSuffixes(" ", w.Transform, tail, id, n, l, matches)
+		case ".":
+			transform = 32
+			matchSuffixes(".", TransformIdentity, tail, id, n, l, matches)
+		case "\u00a0":
+			transform = 102
+		case ".com/":
+			transform = 72
+		case " the ":
+			transform = 41
+			if len(tail) >= 4 && string(tail[:4]) == " of " {
+				addMatch(id+62*n, l+9, l, matches)
+				if len(tail) >= 8 && string(tail[4:8]) == "the " {
+					addMatch(id+73*n, l+13, l, matches)
 				}
 			}
-		}
-	}
-
-	if max_length >= 9 {
-		/* Transforms with prefixes " the " and ".com/" */
-		if (data[0] == ' ' && data[1] == 't' && data[2] == 'h' && data[3] == 'e' && data[4] == ' ') ||
-			(data[0] == '.' && data[1] == 'c' && data[2] == 'o' && data[3] == 'm' && data[4] == '/') {
-			var offset uint = uint(d.Buckets[hash(data[5:])])
-			var end bool = offset == 0
-			for !end {
-				w := StaticDictionaryWords[offset]
-				offset++
-				var l uint = uint(w.Len) & 0x1F
-				var n uint = uint(1) << d.Words.Size_bits_by_length[l]
-				var id uint = uint(w.Idx)
-				end = !(w.Len&0x80 == 0)
-				w.Len = byte(l)
-				if w.Transform == 0 && isMatch(d.Words, w, data[5:], max_length-5) {
-
-					var tmp int
-					if data[0] == ' ' {
-						tmp = 41
-					} else {
-						tmp = 72
-					}
-					addMatch(id+uint(tmp)*n, l+5, l, matches)
-					has_found_match = true
-					if l+5 < max_length {
-						var s []byte = data[l+5:]
-						if data[0] == ' ' {
-							if l+8 < max_length && s[0] == ' ' && s[1] == 'o' && s[2] == 'f' &&
-								s[3] == ' ' {
-								addMatch(id+62*n, l+9, l, matches)
-								if l+12 < max_length && s[4] == 't' && s[5] == 'h' && s[6] == 'e' &&
-									s[7] == ' ' {
-									addMatch(id+73*n, l+13, l, matches)
-								}
-							}
-						}
-					}
-				}
+		default: // "e ", "s " and ", " all require a trailing space.
+			if len(tail) == 0 || tail[0] != ' ' {
+				continue
+			}
+			transform = 13
+			if data[0] == 'e' {
+				transform = 18
+			} else if data[0] == 's' {
+				transform = 7
 			}
 		}
+		addMatch(id+transform*n, l+skip+uint(len(transforms[transform].suffix)), l, matches)
+		found = true
 	}
-
-	return has_found_match
+	return found
 }
