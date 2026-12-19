@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/nijaru/brotli/internal/common"
+	"github.com/nijaru/brotli/internal/encoder/hash"
 )
 
 type zopfliNode struct {
@@ -156,10 +157,6 @@ func initZopfliCostModel(
 	}
 	self.cost_dist_ = (*costDist)[:dist.Alphabet_size]
 	self.distance_histogram_size = distance_histogram_size
-}
-
-func cleanupZopfliCostModel(self *zopfliCostModel) {
-	// Buffers are reusable, no cleanup needed
 }
 
 func setCost(histogram []uint32, histogram_size uint, literal_histogram bool, cost []float32) {
@@ -523,7 +520,7 @@ func updateNodes(
 	params *common.EncoderParams,
 	max_backward_limit uint,
 	starting_dist_cache []int,
-	matches []BackwardMatch,
+	matches []hash.BackwardMatch,
 	model *zopfliCostModel,
 	queue *startPosQueue,
 	nodes []zopfliNode,
@@ -611,7 +608,7 @@ func updateNodes(
 		}
 		next = min_len
 		for _, match := range matches {
-			length := BackwardMatchLength(match)
+			length := hash.BackwardMatchLength(match)
 			if length < next {
 				continue
 			}
@@ -638,7 +635,7 @@ func updateNodes(
 			// A dictionary transform can change the length encoded in
 			// the command. Only its full output is a legal destination.
 			if dictionary {
-				encoded := BackwardMatchLengthCode(match)
+				encoded := hash.BackwardMatchLengthCode(match)
 				copyCode := GetCopyLengthCode(encoded)
 				command := explicitCommands[inscode][copyCode]
 				cost := distCost + float32(GetCopyExtra(copyCode)) + zopfliCostModelGetCommandCost(model, command)
@@ -752,7 +749,7 @@ func zopfliIterate(
 	dist_cache []int,
 	model *zopfliCostModel,
 	num_matches []byte,
-	matches []BackwardMatch,
+	matches []hash.BackwardMatch,
 	nodes []zopfliNode,
 ) uint {
 	var max_backward_limit uint = common.MaxBackwardLimit(params.Lgwin)
@@ -769,8 +766,8 @@ func zopfliIterate(
 		}
 		cur_match_pos += uint(num_matches[i])
 		if num_matches[i] == 1 &&
-			BackwardMatchLength(matches[cur_match_pos-1]) > max_zopfli_len {
-			skip = max(BackwardMatchLength(matches[cur_match_pos-1]), skip)
+			hash.BackwardMatchLength(matches[cur_match_pos-1]) > max_zopfli_len {
+			skip = max(hash.BackwardMatchLength(matches[cur_match_pos-1]), skip)
 		}
 
 		if skip > 1 {
@@ -799,7 +796,7 @@ func zopfliComputeShortestPath(
 	ringbuffer_mask uint,
 	params *common.EncoderParams,
 	dist_cache []int,
-	handle *H10,
+	handle *hash.H10,
 	nodes []zopfliNode,
 	literalCosts *[]float32,
 	costDist *[]float32,
@@ -808,7 +805,7 @@ func zopfliComputeShortestPath(
 	var max_zopfli_len uint = maxZopfliLen(params)
 	var model zopfliCostModel
 	var queue startPosQueue
-	var matches [MaxNumMatchesH10]BackwardMatch
+	var matches [hash.MaxNumMatchesH10]hash.BackwardMatch
 	var store_end uint
 	if num_bytes >= handle.StoreLookahead() {
 		store_end = position + num_bytes - handle.StoreLookahead() + 1
@@ -825,7 +822,7 @@ func zopfliComputeShortestPath(
 		var max_distance uint = min(pos, max_backward_limit)
 		var skip uint
 		num_matches := handle.FindMatches(ringbuffer, ringbuffer_mask, pos, num_bytes-i, max_distance, params, matches[:])
-		if num_matches > 0 && BackwardMatchLength(matches[num_matches-1]) > max_zopfli_len {
+		if num_matches > 0 && hash.BackwardMatchLength(matches[num_matches-1]) > max_zopfli_len {
 			matches[0] = matches[num_matches-1]
 			num_matches = 1
 		}
@@ -847,8 +844,8 @@ func zopfliComputeShortestPath(
 		if skip < LongCopyQuickStep {
 			skip = 0
 		}
-		if num_matches == 1 && BackwardMatchLength(matches[0]) > max_zopfli_len {
-			skip = max(BackwardMatchLength(matches[0]), skip)
+		if num_matches == 1 && hash.BackwardMatchLength(matches[0]) > max_zopfli_len {
+			skip = max(hash.BackwardMatchLength(matches[0]), skip)
 		}
 
 		if skip > 1 {
@@ -875,7 +872,6 @@ func zopfliComputeShortestPath(
 		}
 	}
 
-	cleanupZopfliCostModel(&model)
 	return computeShortestPathFromNodes(num_bytes, nodes)
 }
 
@@ -885,7 +881,7 @@ func createZopfliBackwardReferences(
 	ringbuffer []byte,
 	ringbuffer_mask uint,
 	params *common.EncoderParams,
-	handle *H10,
+	handle *hash.H10,
 	dist_cache []int,
 	last_insert_len *uint,
 	commands *[]Command,
@@ -930,13 +926,13 @@ func createHqZopfliBackwardReferences(
 	ringbuffer []byte,
 	ringbuffer_mask uint,
 	params *common.EncoderParams,
-	handle Handle,
+	handle *hash.H10,
 	dist_cache []int,
 	last_insert_len *uint,
 	commands *[]Command,
 	num_literals *uint,
 	zNodes *[]zopfliNode,
-	zMatches *[]BackwardMatch,
+	zMatches *[]hash.BackwardMatch,
 	zNumMatches *[]byte,
 	zLiteralCosts *[]float32,
 	zCostDist *[]float32,
@@ -945,7 +941,7 @@ func createHqZopfliBackwardReferences(
 
 	// Both parsing passes read the same packed list. H10 emits at most
 	// MaxNumMatchesH10 candidates per position, so each count fits in a byte.
-	const _ byte = MaxNumMatchesH10
+	const _ byte = hash.MaxNumMatchesH10
 	num_matches := scratch(zNumMatches, int(num_bytes))
 	matches := (*zMatches)[:0]
 
@@ -955,29 +951,28 @@ func createHqZopfliBackwardReferences(
 	} else {
 		store_end = position
 	}
-	h := handle.(*H10)
 	for i := uint(0); i+handle.HashTypeLength()-1 < num_bytes; i++ {
 		pos := position + i
 		start := len(matches)
 		// Start with one candidate per byte rather than four. Grow only
 		// when a denser parse needs room for another complete search.
-		if cap(matches)-start < MaxNumMatchesH10 {
+		if cap(matches)-start < hash.MaxNumMatchesH10 {
 			growth := max(cap(matches)/4, 1<<15)
-			size := max(int(num_bytes), cap(matches)+growth, start+MaxNumMatchesH10)
-			next := make([]BackwardMatch, start, size)
+			size := max(int(num_bytes), cap(matches)+growth, start+hash.MaxNumMatchesH10)
+			next := make([]hash.BackwardMatch, start, size)
 			copy(next, matches)
 			matches = next
 		}
-		n := h.FindMatches(ringbuffer, ringbuffer_mask,
+		n := handle.FindMatches(ringbuffer, ringbuffer_mask,
 			pos, num_bytes-i, min(pos, max_backward_limit), params,
-			matches[start:start+MaxNumMatchesH10])
+			matches[start:start+hash.MaxNumMatchesH10])
 		matches = matches[:start+int(n)]
 		num_matches[i] = byte(n)
 		if n == 0 {
 			continue
 		}
 		longest := matches[len(matches)-1]
-		length := BackwardMatchLength(longest)
+		length := hash.BackwardMatchLength(longest)
 		if length > MaxZopfliLenQuality11 {
 			// Only the longest copy is considered at a skipped position.
 			matches[start] = longest
@@ -1037,6 +1032,4 @@ func createHqZopfliBackwardReferences(
 			num_literals,
 		)
 	}
-
-	cleanupZopfliCostModel(&model)
 }

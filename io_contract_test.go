@@ -51,6 +51,30 @@ func TestReaderFinalDataAndError(t *testing.T) {
 	}
 }
 
+func TestWriterReadFromFinalData(t *testing.T) {
+	sentinel := errors.New("source error")
+	for _, level := range []int{0, 1, 6, 11} {
+		for _, tc := range []struct{ end, want error }{{io.EOF, nil}, {sentinel, sentinel}} {
+			var dst bytes.Buffer
+			w := NewWriterLevel(&dst, level)
+			if err := w.WriteByte('a'); err != nil {
+				t.Fatal(err)
+			}
+			n, err := w.ReadFrom(&finalRead{[]byte("bc"), tc.end})
+			if n != 2 || err != tc.want {
+				t.Fatalf("Q%d: ReadFrom = %d, %v; want 2, %v", level, n, err, tc.want)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Decode(nil, dst.Bytes())
+			if err != nil || string(got) != "abc" {
+				t.Fatalf("Q%d: decoded %q, %v", level, got, err)
+			}
+		}
+	}
+}
+
 type incompleteWriter struct{}
 
 func (incompleteWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }

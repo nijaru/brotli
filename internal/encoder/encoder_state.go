@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/nijaru/brotli/internal/common"
+	"github.com/nijaru/brotli/internal/encoder/hash"
 )
 
 /* Copyright 2016 Google Inc. All Rights Reserved.
@@ -22,8 +23,8 @@ type State struct {
 	Plan     Plan
 
 	Params           common.EncoderParams
-	Hasher_          Handle
-	candidates       [2]SearchResult
+	Hasher_          hash.Handle
+	candidates       [2]hash.SearchResult
 	InputPos         uint64
 	Ringbuffer_      common.RingBuffer
 	Commands         []Command
@@ -43,28 +44,22 @@ type State struct {
 	LiteralBuf       []byte
 	// Zopfli reusable buffers (Q10-Q11)
 	ZopfliNodes        []zopfliNode
-	ZopfliMatches      []BackwardMatch
+	ZopfliMatches      []hash.BackwardMatch
 	ZopfliNumMatches   []byte
 	ZopfliLiteralCosts []float32
 	ZopfliCostDist     []float32
-	TinyBuf            struct {
-		U64 [2]uint64
-		U8  [16]byte
-	}
-	RemainingMetadataBytes uint32
-	StreamState            int
-	IsLastBlockEmitted     bool
-	IsMetadata             bool
-	MetaBlockRemainingLen  int
-	IsInitialized          bool
-	work                   *workspace
+	padding            [3]byte
+	StreamState        int
+	IsLastBlockEmitted bool
+	IsInitialized      bool
+	work               *workspace
 }
 
 // workspace keeps the large reusable buffers from one completed stream.
 // Pools are keyed by Plan so reused buffers always match stream settings;
 // sync.Pool lets the runtime reclaim them under memory pressure.
 type workspace struct {
-	hasher             Handle
+	hasher             hash.Handle
 	commands           []Command
 	storage            []byte
 	ringData           []byte
@@ -72,7 +67,7 @@ type workspace struct {
 	literalBuf         []byte
 	largeTable         []uint32
 	zopfliNodes        []zopfliNode
-	zopfliMatches      []BackwardMatch
+	zopfliMatches      []hash.BackwardMatch
 	zopfliNumMatches   []byte
 	zopfliLiteralCosts []float32
 	zopfliCostDist     []float32
@@ -94,7 +89,7 @@ func trimRetainedSlice[T any](buf *[]T, maxCap int) {
 }
 
 func (w *workspace) trim() {
-	if h, ok := w.hasher.(*H10); ok {
+	if h, ok := w.hasher.(*hash.H10); ok {
 		h.TrimForest()
 	}
 	trimRetainedSlice(&w.ringData, maxPooledEncoderRing)
@@ -206,6 +201,4 @@ func InitState(s *State, plan Plan) {
 	s.DistCache[2] = 15
 	s.DistCache[3] = 16
 	copy(s.SavedDistCache[:], s.DistCache[:])
-
-	s.RemainingMetadataBytes = 0x7FFFFFFF // math.MaxUint32
 }

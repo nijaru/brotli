@@ -13,13 +13,8 @@ import (
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 */
 
-func (*H10) HashTypeLength() uint {
-	return 4
-}
-
-func (*H10) StoreLookahead() uint {
-	return 128
-}
+func (*H10) HashTypeLength() uint { return 4 }
+func (*H10) StoreLookahead() uint { return 128 }
 
 // Each hash bucket is a tree ordered by the next 128 input bytes.
 // Its root is the most recent position. Each descent splits the older
@@ -235,18 +230,3 @@ func (h *H10) StitchToPreviousBlock(
 
 // At most one improvement per tree level and one per dictionary length.
 const MaxNumMatchesH10 = 64 + common.MaxStaticDictionaryMatchLen
-
-func (*H10) FindLongestMatch(
-	dict *common.EncoderDictionary,
-	data []byte,
-	ring_buffer_mask uint,
-	distance_cache []int,
-	cur_ix uint,
-	max_length uint,
-	max_backward uint,
-	gap uint,
-	max_distance uint,
-	out *SearchResult,
-) {
-	panic("unimplemented")
-}

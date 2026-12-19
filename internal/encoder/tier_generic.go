@@ -2,9 +2,9 @@ package encoder
 
 import (
 	"io"
-	"math"
 
 	"github.com/nijaru/brotli/internal/common"
+	"github.com/nijaru/brotli/internal/encoder/hash"
 )
 
 /* Copyright 2016 Google Inc. All Rights Reserved.
@@ -13,25 +13,18 @@ import (
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 */
 
-/** Minimal value for ::BROTLI_PARAM_LGWIN parameter. */
+type Operation uint8
 
-/** Options for ::BROTLI_PARAM_MODE parameter. */
-const modeFont = 2
-
-/** Operations that can be performed by streaming encoder. */
 const (
-	operationProcess      = 0
-	operationFlush        = 1
-	operationFinish       = 2
-	operationEmitMetadata = 3
+	OpProcess Operation = iota
+	OpFlush
+	OpFinish
 )
 
 const (
-	streamProcessing     = 0
-	streamFlushRequested = 1
-	streamFinished       = 2
-	streamMetadataHead   = 3
-	streamMetadataBody   = 4
+	streamProcessing = iota
+	streamFlushRequested
+	streamFinished
 )
 
 func inputBlockSize(s *State) uint {
@@ -117,7 +110,7 @@ func injectBytePaddingBlock(s *State) {
 	seal |= 0x6 << sealBits
 	sealBits += 6
 
-	destination := s.TinyBuf.U8[:]
+	destination := s.padding[:]
 	destination[0] = byte(seal)
 	if sealBits > 8 {
 		destination[1] = byte(seal >> 8)
@@ -134,7 +127,7 @@ func checkFlushComplete(s *State) {
 	}
 }
 
-func encoderCompressStreamFast(s *State, op int, availableIn *uint, nextIn *[]byte) bool {
+func encoderCompressStreamFast(s *State, op Operation, availableIn *uint, nextIn *[]byte) bool {
 	blockSizeLimit := uint(1) << s.Params.Lgwin
 	var commandBuf []uint32 = nil
 	var literalBuf []byte = nil
@@ -163,10 +156,10 @@ func encoderCompressStreamFast(s *State, op int, availableIn *uint, nextIn *[]by
 			continue
 		}
 
-		if s.StreamState == streamProcessing && (*availableIn != 0 || op != operationProcess) {
+		if s.StreamState == streamProcessing && (*availableIn != 0 || op != OpProcess) {
 			blockSize := min(blockSizeLimit, *availableIn)
-			isLast := (*availableIn == blockSize) && (op == operationFinish)
-			forceFlush := (*availableIn == blockSize) && (op == operationFlush)
+			isLast := (*availableIn == blockSize) && (op == OpFinish)
+			forceFlush := (*availableIn == blockSize) && (op == OpFlush)
 			maxOutSize := 2*blockSize + 503
 			var storage []byte = nil
 			storageIx := uint(s.LastBytesBits)
@@ -217,60 +210,6 @@ func encoderCompressStreamFast(s *State, op int, availableIn *uint, nextIn *[]by
 	return true
 }
 
-func processMetadata(s *State, availableIn *uint, nextIn *[]byte) bool {
-	if *availableIn > 1<<24 {
-		return false
-	}
-
-	if s.StreamState == streamProcessing {
-		s.RemainingMetadataBytes = uint32(*availableIn)
-		s.StreamState = streamMetadataHead
-	}
-
-	if s.StreamState != streamMetadataHead && s.StreamState != streamMetadataBody {
-		return false
-	}
-
-	for {
-		if s.StreamState == streamFlushRequested && s.LastBytesBits != 0 {
-			injectBytePaddingBlock(s)
-			continue
-		}
-
-		if s.InputPos != s.LastFlushPos {
-			var result bool = encodeData(s, false, true)
-			if !result {
-				return false
-			}
-			continue
-		}
-
-		if s.StreamState == streamMetadataHead {
-			// n := writeMetadataHeader(s, uint(s.RemainingMetadataBytes), s.TinyBuf.U8[:])
-			// s.writeOutput(s.TinyBuf.U8[:n])
-			s.StreamState = streamMetadataBody
-			continue
-		} else {
-			if s.RemainingMetadataBytes == 0 {
-				s.RemainingMetadataBytes = math.MaxUint32
-				s.StreamState = streamProcessing
-				break
-			}
-
-			c := min(s.RemainingMetadataBytes, 16)
-			copy(s.TinyBuf.U8[:], (*nextIn)[:c])
-			*nextIn = (*nextIn)[c:]
-			*availableIn -= uint(c)
-			s.RemainingMetadataBytes -= c
-			s.writeOutput(s.TinyBuf.U8[:c])
-
-			continue
-		}
-	}
-
-	return true
-}
-
 func updateSizeHint(s *State, availableIn uint) {
 	if s.Params.Size_hint == 0 {
 		delta := unprocessedInputSize(s)
@@ -315,10 +254,9 @@ func ensureInitialized(s *State) {
 
 	s.LastBytesBits = 0
 	s.LastBytes = 0
-	s.RemainingMetadataBytes = math.MaxUint32
 
 	initEncoderDictionary(&s.Params.Dictionary)
-	chooseDistanceParams(&s.Params)
+	InitDistanceParams(&s.Params, 0, 0)
 
 	common.RingBufferSetup(&s.Params, &s.Ringbuffer_)
 
@@ -633,9 +571,7 @@ func writeMetaBlockInternal(
 		if params.Quality < MinQualityForHqBlockSplitting {
 			var numLiteralContexts uint = 1
 			var literalContextMap []uint32 = nil
-			if !params.Disable_literal_context_modeling {
-				decideOverLiteralContextModeling(data, uint(wrappedLastFlushPos), bytes, mask, params.Quality, params.Size_hint, &numLiteralContexts, &literalContextMap)
-			}
+			decideOverLiteralContextModeling(data, uint(wrappedLastFlushPos), bytes, mask, params.Quality, params.Size_hint, &numLiteralContexts, &literalContextMap)
 
 			BuildMetaBlockGreedy(data, uint(wrappedLastFlushPos), mask, prevByte, prevByte2, literalContextLut, numLiteralContexts, literalContextMap, commands, mb)
 		} else {
@@ -675,31 +611,6 @@ func writeMetaBlockInternal(
 			storage,
 		)
 	}
-}
-
-func chooseDistanceParams(params *common.EncoderParams) {
-	var distancePostfixBits uint32 = 0
-	var numDirectDistanceCodes uint32 = 0
-
-	if params.Quality >= MinQualityForNonzeroDistanceParams {
-		var ndirectMsb uint32
-		if params.Mode == modeFont {
-			distancePostfixBits = 1
-			numDirectDistanceCodes = 12
-		} else {
-			distancePostfixBits = params.Dist.Distance_postfix_bits
-			numDirectDistanceCodes = params.Dist.Num_direct_distance_codes
-		}
-
-		ndirectMsb = (numDirectDistanceCodes >> distancePostfixBits) & 0x0F
-		if distancePostfixBits > common.MaxNpostfix || numDirectDistanceCodes > common.MaxNdirect ||
-			ndirectMsb<<distancePostfixBits != numDirectDistanceCodes {
-			distancePostfixBits = 0
-			numDirectDistanceCodes = 0
-		}
-	}
-
-	InitDistanceParams(params, distancePostfixBits, numDirectDistanceCodes)
 }
 
 func chooseContextMode(
@@ -825,7 +736,7 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 	if s.Params.Hasher.Type_ == 0 {
 		s.Params.Hasher = s.Plan.hasher(s.Params.Size_hint)
 	}
-	InitOrStitchToPreviousBlock(
+	hash.InitOrStitchToPreviousBlock(
 		&s.Hasher_,
 		data,
 		uint(mask),
@@ -854,7 +765,7 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 			data,
 			uint(mask),
 			&s.Params,
-			s.Hasher_.(*H10),
+			s.Hasher_.(*hash.H10),
 			s.DistCache[:],
 			&s.LastInsertLen,
 			&s.Commands,
@@ -864,7 +775,7 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 			&s.ZopfliCostDist,
 		)
 	} else if s.Params.Quality == 11 {
-		createHqZopfliBackwardReferences(uint(bytes), uint(wrappedLastProcessedPos), data, uint(mask), &s.Params, s.Hasher_, s.DistCache[:], &s.LastInsertLen, &s.Commands, &s.NumLiterals, &s.ZopfliNodes, &s.ZopfliMatches, &s.ZopfliNumMatches, &s.ZopfliLiteralCosts, &s.ZopfliCostDist)
+		createHqZopfliBackwardReferences(uint(bytes), uint(wrappedLastProcessedPos), data, uint(mask), &s.Params, s.Hasher_.(*hash.H10), s.DistCache[:], &s.LastInsertLen, &s.Commands, &s.NumLiterals, &s.ZopfliNodes, &s.ZopfliMatches, &s.ZopfliNumMatches, &s.ZopfliLiteralCosts, &s.ZopfliCostDist)
 	} else {
 		s.parseLazy(data, uint(mask), uint(wrappedLastProcessedPos), uint(bytes))
 	}
@@ -881,7 +792,7 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 			s.NumLiterals < maxLiterals &&
 			len(s.Commands) < maxCommands {
 			if updateLastProcessedPos(s) {
-				HasherReset(s.Hasher_)
+				hash.HasherReset(s.Hasher_)
 			}
 			return true
 		}
@@ -924,7 +835,7 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 		s.LastBytesBits = byte(storageIx & 7)
 		s.LastFlushPos = s.InputPos
 		if updateLastProcessedPos(s) {
-			HasherReset(s.Hasher_)
+			hash.HasherReset(s.Hasher_)
 		}
 
 		if s.LastFlushPos > 0 {
@@ -951,26 +862,8 @@ func copyInputToRingBuffer(s *State, inputSize uint, inputBuffer []byte) {
 	}
 }
 
-func CompressStream(s *State, op int, availableIn *uint, nextIn *[]byte) bool {
+func CompressStream(s *State, op Operation, availableIn *uint, nextIn *[]byte) bool {
 	ensureInitialized(s)
-
-	if s.RemainingMetadataBytes != math.MaxUint32 {
-		if uint32(*availableIn) != s.RemainingMetadataBytes {
-			return false
-		}
-		if op != operationEmitMetadata {
-			return false
-		}
-	}
-
-	if op == operationEmitMetadata {
-		updateSizeHint(s, 0)
-		return processMetadata(s, availableIn, nextIn)
-	}
-
-	if s.StreamState == streamMetadataHead || s.StreamState == streamMetadataBody {
-		return false
-	}
 
 	if s.StreamState != streamProcessing && *availableIn != 0 {
 		return false
@@ -1003,11 +896,11 @@ func CompressStream(s *State, op int, availableIn *uint, nextIn *[]byte) bool {
 		}
 
 		if s.StreamState == streamProcessing {
-			if remainingBlockSize == 0 || op != operationProcess {
+			if remainingBlockSize == 0 || op != OpProcess {
 				// All remaining input is already buffered. Finish it in this
 				// pass so the matcher can size a single-block stream exactly.
-				isLast := *availableIn == 0 && op == operationFinish
-				forceFlush := (*availableIn == 0) && op == operationFlush
+				isLast := *availableIn == 0 && op == OpFinish
+				forceFlush := (*availableIn == 0) && op == OpFlush
 				updateSizeHint(s, *availableIn)
 				if !encodeData(s, isLast, forceFlush) {
 					return false

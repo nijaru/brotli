@@ -49,7 +49,7 @@ const (
 func matchThreshold(hist *[256]uint32) uint {
 	price := common.BitsEntropy(hist[:]) / literalSample
 	bits := 8 - 4*max(0, price-5)
-	return ScoreBase + uint(max(minMatchGain, bits*ScorePerBit))
+	return hash.ScoreBase + uint(max(minMatchGain, bits*hash.ScorePerBit))
 }
 
 // Beyond the six exact insert codes a literal can extend an existing
@@ -58,7 +58,7 @@ func matchThreshold(hist *[256]uint32) uint {
 func delayPenalty(insert uint) uint {
 	before := GetInsertExtra(GetInsertLengthCode(insert))
 	after := GetInsertExtra(GetInsertLengthCode(insert + 1))
-	return 1 + ScorePerBit*uint(after-before)
+	return 1 + hash.ScorePerBit*uint(after-before)
 }
 
 // literalScanner can index a run of likely literals without doing a full
@@ -82,13 +82,13 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 		parseQuick(s, h, data, mask, pos, size)
 		return
 	}
-	minScore := uint(ScoreBase + minMatchGain)
+	minScore := uint(hash.ScoreBase + minMatchGain)
 	var freq [256]uint32
 	samples := 0
 	// Sample literal prices for the exhaustive lazy parsers. Only the
 	// two-index matchers spend extra lookahead on marginal insert costs.
 	adaptive := s.Params.Quality >= MinQualityForExtensiveReferenceSearch
-	h := s.Hasher_
+	h := s.Hasher_.(hash.Matcher)
 	p := &s.Params
 	cache := s.DistCache[:]
 	current, ahead := &s.candidates[0], &s.candidates[1]
@@ -104,7 +104,7 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 	initial := len(s.Commands)
 	insert := s.LastInsertLen
 	for pos+keyLen < end {
-		*current = SearchResult{Score: minScore}
+		*current = hash.SearchResult{Score: minScore}
 		h.FindLongestMatch(&p.Dictionary, data, mask, cache, pos, end-pos, min(pos, window), 0, p.Dist.Max_distance, current)
 		if current.Score <= minScore {
 			if adaptive {
@@ -135,7 +135,7 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 			if pos > sparseAt {
 				// Progressively thin the index during long literal runs.
 				stride := sparseStride(pos, sparseAt, spree)
-				if adaptive && pos > sparseAt+32*spree && minScore == ScoreBase+minMatchGain {
+				if adaptive && pos > sparseAt+32*spree && minScore == hash.ScoreBase+minMatchGain {
 					// Long high-entropy runs rarely repay dense hash probes.
 					stride = 16
 				}
@@ -150,13 +150,13 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 		}
 
 		for delay := 0; delay < 4 && pos+keyLen < end; delay++ {
-			*ahead = SearchResult{Score: minScore, Lookahead: true}
+			*ahead = hash.SearchResult{Score: minScore, Lookahead: true}
 			if p.Quality < MinQualityForExtensiveReferenceSearch {
 				ahead.Len = min(current.Len-1, end-pos-1)
 			}
 			h.FindLongestMatch(&p.Dictionary, data, mask, cache, pos+1, end-pos-1, min(pos+1, window), 0, p.Dist.Max_distance, ahead)
 			penalty := uint(175)
-			if (p.Hasher.Type_ == dualIndexType || p.Hasher.Type_ == phraseIndexType) && insert >= 6 {
+			if (p.Hasher.Type_ == hash.DualIndex || p.Hasher.Type_ == hash.PhraseIndex) && insert >= 6 {
 				penalty = delayPenalty(insert)
 			}
 			if ahead.Score < current.Score+penalty {
@@ -202,7 +202,7 @@ func sparseStride(pos, sparseAt, spree uint) uint {
 // Keep the quick matcher concrete throughout the loop. These plans have
 // fixed match prices and need neither literal sampling nor a prefix scan.
 func parseQuick[R hash.QuickRow](s *State, h *hash.Quick[R], data []byte, mask, pos, size uint) {
-	minScore := uint(ScoreBase + minMatchGain)
+	minScore := uint(hash.ScoreBase + minMatchGain)
 	p := &s.Params
 	cache := s.DistCache[:]
 	current, ahead := &s.candidates[0], &s.candidates[1]
@@ -218,7 +218,7 @@ func parseQuick[R hash.QuickRow](s *State, h *hash.Quick[R], data []byte, mask, 
 	initial := len(s.Commands)
 	insert := s.LastInsertLen
 	for pos+keyLen < end {
-		*current = SearchResult{Score: minScore}
+		*current = hash.SearchResult{Score: minScore}
 		h.FindLongestMatch(&p.Dictionary, data, mask, cache, pos, end-pos, min(pos, window), 0, p.Dist.Max_distance, current)
 		if current.Score <= minScore {
 			pos++
@@ -237,7 +237,7 @@ func parseQuick[R hash.QuickRow](s *State, h *hash.Quick[R], data []byte, mask, 
 		}
 
 		for delay := 0; delay < 4 && pos+keyLen < end; delay++ {
-			*ahead = SearchResult{Score: minScore, Lookahead: true}
+			*ahead = hash.SearchResult{Score: minScore, Lookahead: true}
 			ahead.Len = min(current.Len-1, end-pos-1)
 			h.FindLongestMatch(&p.Dictionary, data, mask, cache, pos+1, end-pos-1, min(pos+1, window), 0, p.Dist.Max_distance, ahead)
 			if ahead.Score < current.Score+175 {
@@ -260,7 +260,7 @@ func parseQuick[R hash.QuickRow](s *State, h *hash.Quick[R], data []byte, mask, 
 	s.LastInsertLen = insert + end - pos
 }
 
-func (s *State) emitLazy(current *SearchResult, insert, maxBack uint, initial int, size, left uint) {
+func (s *State) emitLazy(current *hash.SearchResult, insert, maxBack uint, initial int, size, left uint) {
 	p := &s.Params
 	cache := s.DistCache[:]
 	length, distance := current.Len, current.Distance

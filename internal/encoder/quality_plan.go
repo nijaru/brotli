@@ -1,6 +1,10 @@
 package encoder
 
-import "github.com/nijaru/brotli/internal/common"
+import (
+	"github.com/nijaru/brotli/internal/common"
+
+	"github.com/nijaru/brotli/internal/encoder/hash"
+)
 
 // Quality thresholds.
 const (
@@ -9,7 +13,6 @@ const (
 	QZopfli                               = 10
 	QHQZopfli                             = 11
 	MinQualityForBlockSplit               = 4
-	MinQualityForNonzeroDistanceParams    = 4
 	MinQualityForOptimizeHistograms       = 4
 	MinQualityForExtensiveReferenceSearch = 5
 	MinQualityForContextModeling          = 5
@@ -27,10 +30,6 @@ const (
 	MaxZopfliLenQuality10                 = 150
 	MaxZopfliLenQuality11                 = 325
 	LongCopyQuickStep                     = 16384
-	MaxZopfliCandidatesQ10                = 1
-	MaxZopfliCandidatesQ11                = 5
-	SparseSearchSpreeLow                  = 64
-	SparseSearchSpreeHigh                 = 512
 )
 
 // Tier identifies the encoder strategy for a quality level.
@@ -104,10 +103,10 @@ func (p Plan) hasher(size uint) common.HasherParams {
 	case q <= 6 && !wide && win > 16 && !long:
 		// One direct four-byte candidate plus 16 or 32 five-byte candidates.
 		// Large streams benefit more from the deeper eight-byte table below.
-		h.Type_ = phraseIndexType
+		h.Type_ = hash.PhraseIndex
 		h.Block_bits = q - 1
 	case q >= 7 && !wide && win > 16:
-		h.Type_ = dualIndexType
+		h.Type_ = hash.DualIndex
 		h.Bucket_bits = 15
 		// Budget 16, 32 or 64 long-context probes, with matching
 		// short-prefix rows of 16, 16 or 32 slots.

@@ -31,7 +31,6 @@ type MetaBlockSplit struct {
 	Distance_histograms_size  uint
 
 	// Reusable buffers for BuildMetaBlock context modeling and block splitting
-	Literal_context_modes    []int
 	Literal_histograms_temp  []common.HistogramLiteral
 	Distance_histograms_temp []common.HistogramDistance
 	split                    splitWorkspace

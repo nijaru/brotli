@@ -101,11 +101,6 @@ func (br *BitReader) Get16BitsUnmasked() uint32 {
 	return uint32(br.GetBitsUnmasked())
 }
 
-func (br *BitReader) GetBits(nBits uint32) uint32 {
-	br.FillBitWindow(nBits)
-	return uint32(br.GetBitsUnmasked()) & BitMask(nBits)
-}
-
 func (br *BitReader) SafeGetBits(nBits uint32, val *uint32) bool {
 	for br.GetAvailableBits() < nBits {
 		if !br.PullByte() {

@@ -28,7 +28,7 @@ type QuickRow interface {
 // setup are shared across widths.
 type Quick[R QuickRow] struct{ quickTable }
 
-func newQuick[R QuickRow](bits, prefix uint, dictionary bool) Handle {
+func newQuick[R QuickRow](bits, prefix uint, dictionary bool) Matcher {
 	var row R
 	width := uint(len(row))
 	// Shift the multiplier once to discard unused high bytes on every load.

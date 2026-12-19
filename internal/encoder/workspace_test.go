@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nijaru/brotli/internal/common"
+	"github.com/nijaru/brotli/internal/encoder/hash"
 )
 
 func TestEncoderWorkspaceRetentionBounds(t *testing.T) {
@@ -11,7 +12,7 @@ func TestEncoderWorkspaceRetentionBounds(t *testing.T) {
 		ringData:      make([]byte, maxPooledEncoderRing+1),
 		storage:       make([]byte, maxPooledEncoderStorage+1),
 		commands:      make([]Command, maxPooledEncoderCommands+1),
-		zopfliMatches: make([]BackwardMatch, maxPooledZopfliMatches+1),
+		zopfliMatches: make([]hash.BackwardMatch, maxPooledZopfliMatches+1),
 		largeTable:    make([]uint32, 64),
 		hasher:        nil,
 	}

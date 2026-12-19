@@ -27,6 +27,13 @@ type Handle interface {
 	StitchToPreviousBlock(num_bytes uint, position uint, ringbuffer []byte, ringbuffer_mask uint)
 	HashTypeLength() uint
 	StoreLookahead() uint
+	StoreRange(data []byte, mask uint, ix_start uint, ix_end uint)
+	Store(data []byte, mask uint, ix uint)
+}
+
+// Matcher searches for one best match. H10 instead enumerates candidates for Zopfli.
+type Matcher interface {
+	Handle
 	FindLongestMatch(
 		dictionary *common.EncoderDictionary,
 		data []byte,
@@ -39,8 +46,6 @@ type Handle interface {
 		max_distance uint,
 		out *SearchResult,
 	)
-	StoreRange(data []byte, mask uint, ix_start uint, ix_end uint)
-	Store(data []byte, mask uint, ix uint)
 }
 
 type SearchResult struct {
@@ -212,7 +217,9 @@ func HasherSetup(
 			// high-entropy data for substantially fewer probes.
 			p.Block_bits--
 		}
-		if bounded && (p.Type_ == PhraseIndex || p.Type_ == DualIndex) {
+		if p.Type_ == 10 {
+			h = &H10{}
+		} else if bounded && (p.Type_ == PhraseIndex || p.Type_ == DualIndex) {
 			h = newIndex[uint16](p)
 			h.Common().compact = true
 		} else {
@@ -248,7 +255,7 @@ func InitOrStitchToPreviousBlock(
 	self.StitchToPreviousBlock(input_size, position, data, mask)
 }
 
-func newIndex[P position](p common.HasherParams) Handle {
+func newIndex[P position](p common.HasherParams) Matcher {
 	switch p.Type_ {
 	case PhraseIndex:
 		switch p.Block_bits {
@@ -283,7 +290,7 @@ func newIndex[P position](p common.HasherParams) Handle {
 	}
 }
 
-func newHasher(p common.HasherParams) Handle {
+func newHasher(p common.HasherParams) Matcher {
 	switch p.Type_ {
 	case 2:
 		return newQuick[[1]uint32](16, 5, true)
@@ -297,12 +304,10 @@ func newHasher(p common.HasherParams) Handle {
 		return &h6{}
 	case PhraseIndex, DualIndex:
 		return newIndex[uint32](p)
-	case 10:
-		return &H10{}
 	case 35:
 		return &hashComposite{
-			ha: newHasher(common.HasherParams{Type_: 3}),
-			hb: &hashRolling{jump: 4},
+			primary: newHasher(common.HasherParams{Type_: 3}),
+			rolling: hashRolling{jump: 4},
 		}
 	case 40:
 		return &hashForgetfulChain{
@@ -329,13 +334,13 @@ func newHasher(p common.HasherParams) Handle {
 		return newQuick[[4]uint32](20, 7, false)
 	case 55:
 		return &hashComposite{
-			ha: newHasher(common.HasherParams{Type_: 54}),
-			hb: &hashRolling{jump: 4},
+			primary: newHasher(common.HasherParams{Type_: 54}),
+			rolling: hashRolling{jump: 4},
 		}
 	case 65:
 		return &hashComposite{
-			ha: newHasher(common.HasherParams{Type_: 6}),
-			hb: &hashRolling{jump: 1},
+			primary: newHasher(common.HasherParams{Type_: 6}),
+			rolling: hashRolling{jump: 1},
 		}
 	}
 

@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/nijaru/brotli/internal/common"
+	"github.com/nijaru/brotli/internal/encoder/hash"
 )
 
 /* Copyright 2015 Google Inc. All Rights Reserved.
@@ -161,7 +162,7 @@ func (e *Encoder) Encode(dst []byte, src []byte, lastBlock bool) []byte {
 }
 
 func hash5(p []byte, shift uint) uint32 {
-	var h uint64 = (binary.LittleEndian.Uint64(p) << 24) * uint64(KHashMul32)
+	var h uint64 = (binary.LittleEndian.Uint64(p) << 24) * uint64(hash.KHashMul32)
 	return uint32(h >> shift)
 }
 
@@ -169,7 +170,7 @@ func hashAtOffset(v uint64, offset int, shift uint) uint32 {
 	assert(offset >= 0)
 	assert(offset <= 3)
 	{
-		var h uint64 = ((v >> uint(offset<<3)) << 24) * uint64(KHashMul32)
+		var h uint64 = ((v >> uint(offset<<3)) << 24) * uint64(hash.KHashMul32)
 		return uint32(h >> shift)
 	}
 }

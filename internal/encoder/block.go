@@ -15,7 +15,7 @@ func (s *State) EncodeBlock(dst, src []byte) []byte {
 		// Q1 already reads directly from the input. Larger inputs need the
 		// streaming ring's wrap and tail handling.
 		remaining := uint(len(src))
-		if !CompressStream(s, operationFinish, &remaining, &src) || remaining != 0 {
+		if !CompressStream(s, OpFinish, &remaining, &src) || remaining != 0 {
 			panic("brotli: incomplete block encoding")
 		}
 		return s.blockDst

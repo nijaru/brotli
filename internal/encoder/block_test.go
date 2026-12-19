@@ -61,13 +61,13 @@ func TestBufferedFinish(t *testing.T) {
 			stream.Dst = &dst
 			p := src
 			available := uint(n)
-			if !CompressStream(&stream, operationProcess, &available, &p) || available != 0 {
+			if !CompressStream(&stream, OpProcess, &available, &p) || available != 0 {
 				t.Fatal("write failed")
 			}
 			if got := stream.Ringbuffer_.Cur_size_; got != uint32(n) {
 				t.Fatalf("Q%d: history %d, want %d", q, got, n)
 			}
-			if !CompressStream(&stream, operationFinish, &available, &p) || !bytes.Equal(dst.Bytes(), want) {
+			if !CompressStream(&stream, OpFinish, &available, &p) || !bytes.Equal(dst.Bytes(), want) {
 				t.Fatalf("Q%d size %d: finished stream differs from block", q, n)
 			}
 		}

@@ -43,7 +43,7 @@ func buildHistogramsWithContext(
 	mask uint,
 	prev_byte byte,
 	prev_byte2 byte,
-	context_modes []int,
+	lut common.ContextLUT,
 	literal_histograms []common.HistogramLiteral,
 	insert_and_copy_histograms []common.HistogramCommand,
 	copy_dist_histograms []common.HistogramDistance,
@@ -66,16 +66,8 @@ func buildHistogramsWithContext(
 		)
 
 		for j = uint(cmd.Insert_len_); j != 0; j-- {
-			var ctx uint
 			blockSplitIteratorNext(&literal_it)
-			ctx = literal_it.type_
-			if context_modes != nil {
-				var lut common.ContextLUT = common.GetContextLUT(context_modes[ctx])
-				ctx = (ctx << common.LiteralContextBits) + uint(
-					common.GetContext(prev_byte, prev_byte2, lut),
-				)
-			}
-
+			ctx := literal_it.type_<<common.LiteralContextBits | uint(common.GetContext(prev_byte, prev_byte2, lut))
 			common.HistogramAddLiteral(&literal_histograms[ctx], uint(ringbuffer[pos&mask]))
 			prev_byte2 = prev_byte
 			prev_byte = ringbuffer[pos&mask]
@@ -131,11 +123,8 @@ func BuildMetaBlock(
 ) {
 	var distance_histograms []common.HistogramDistance
 	var literal_histograms []common.HistogramLiteral
-	var literal_context_modes []int = nil
 	var literal_histograms_size uint
 	var distance_histograms_size uint
-	var i uint
-	var literal_context_multiplier uint = 1
 	var npostfix uint32
 	var ndirect_msb uint32 = 0
 	var check_orig bool = true
@@ -184,18 +173,7 @@ func BuildMetaBlock(
 		mb,
 	)
 
-	if !params.Disable_literal_context_modeling {
-		literal_context_multiplier = 1 << common.LiteralContextBits
-		if cap(mb.Literal_context_modes) < int(mb.Literal_split.Num_types) {
-			mb.Literal_context_modes = make([]int, mb.Literal_split.Num_types)
-		}
-		literal_context_modes = mb.Literal_context_modes[:mb.Literal_split.Num_types]
-		for i = 0; i < mb.Literal_split.Num_types; i++ {
-			literal_context_modes[i] = literal_context_mode
-		}
-	}
-
-	literal_histograms_size = mb.Literal_split.Num_types * literal_context_multiplier
+	literal_histograms_size = mb.Literal_split.Num_types << common.LiteralContextBits
 	if cap(mb.Literal_histograms_temp) < int(literal_histograms_size) {
 		mb.Literal_histograms_temp = make([]common.HistogramLiteral, literal_histograms_size)
 	}
@@ -227,12 +205,11 @@ func BuildMetaBlock(
 		mask,
 		prev_byte,
 		prev_byte2,
-		literal_context_modes,
+		common.GetContextLUT(literal_context_mode),
 		literal_histograms,
 		mb.Command_histograms,
 		distance_histograms,
 	)
-	literal_context_modes = nil
 
 	mb.Literal_context_map_size = mb.Literal_split.Num_types << common.LiteralContextBits
 	if cap(mb.Literal_context_map) < int(mb.Literal_context_map_size) {
@@ -249,16 +226,6 @@ func BuildMetaBlock(
 	}
 
 	mb.Literal_histograms_size = literalModel.clusterContexts(&mb.split, literal_histograms, mb.Literal_histograms, mb.Literal_context_map)
-
-	if params.Disable_literal_context_modeling {
-		for i = mb.Literal_split.Num_types; i != 0; {
-			var j uint = 0
-			i--
-			for ; j < 1<<common.LiteralContextBits; j++ {
-				mb.Literal_context_map[(i<<common.LiteralContextBits)+j] = mb.Literal_context_map[i]
-			}
-		}
-	}
 
 	mb.Distance_context_map_size = mb.Distance_split.Num_types << common.DistanceContextBits
 	if cap(mb.Distance_context_map) < int(mb.Distance_context_map_size) {

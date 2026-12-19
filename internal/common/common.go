@@ -63,7 +63,6 @@ const (
 const (
 	NumDistanceShortCodes = 16
 	MaxNpostfix           = 3
-	MaxNdirect            = 120
 	MaxDistanceBits       = 24
 )
 
@@ -74,7 +73,6 @@ func DistanceAlphabetSize(NPOSTFIX uint, NDIRECT uint, MAXNBITS uint) uint {
 /* numDistanceSymbols == 1128 */
 const (
 	NumDistanceSymbols = 1128
-	MaxDistance        = 0x3FFFFFC
 	MaxAllowedDistance = 0x7FFFFFFC
 )
 
@@ -111,16 +109,14 @@ type DistanceParams struct {
 
 /* Parameters for the Brotli encoder with chosen quality levels. */
 type EncoderParams struct {
-	Mode                             int
-	Quality                          int
-	Lgwin                            uint
-	Lgblock                          int
-	Size_hint                        uint
-	Disable_literal_context_modeling bool
-	Large_window                     bool
-	Hasher                           HasherParams
-	Dist                             DistanceParams
-	Dictionary                       EncoderDictionary
+	Quality      int
+	Lgwin        uint
+	Lgblock      int
+	Size_hint    uint
+	Large_window bool
+	Hasher       HasherParams
+	Dist         DistanceParams
+	Dictionary   EncoderDictionary
 }
 
 type EncoderDictionary struct {

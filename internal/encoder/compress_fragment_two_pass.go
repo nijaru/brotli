@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 
 	"github.com/nijaru/brotli/internal/common"
+	"github.com/nijaru/brotli/internal/encoder/hash"
 )
 
 /* Copyright 2015 Google Inc. All Rights Reserved.
@@ -274,7 +275,7 @@ func createCommands(
 	shift := 64 - table_bits
 	// The search leaves a full word of lookahead at every probe.
 	// Select four or six bytes once, outside the candidate loops.
-	mul := uint64(KHashMul32) << (64 - 8*min_match)
+	mul := uint64(hash.KHashMul32) << (64 - 8*min_match)
 	mask := uint64(1)<<(8*min_match) - 1
 	var ip_end int = int(block_size)
 	var base_ip int = -cap(base_ip_ptr) + cap(input)

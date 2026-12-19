@@ -14,13 +14,6 @@ const (
 	DefaultCompression = 6
 )
 
-// Operations that can be performed by streaming encoder.
-const (
-	operationProcess = 0
-	operationFlush   = 1
-	operationFinish  = 2
-)
-
 // WriterConfig configures a [Writer] or [WriterPool]. Its zero value uses
 // [BestSpeed] (quality 0) and a 22-bit window. Use [NewWriter] for quality 6.
 type WriterConfig struct {
@@ -110,7 +103,7 @@ func (w *Writer) Reset(dst io.Writer) {
 	}
 }
 
-func (w *Writer) writeChunk(p []byte, op int) (n int, err error) {
+func (w *Writer) writeChunk(p []byte, op encoder.Operation) (n int, err error) {
 	if w.dst == nil {
 		return 0, errWriterClosed
 	}
@@ -120,11 +113,11 @@ func (w *Writer) writeChunk(p []byte, op int) (n int, err error) {
 
 	if w.plan.Tier == encoder.TierQ0 {
 		var isLast bool
-		if op == operationFinish {
+		if op == encoder.OpFinish {
 			isLast = true
 		}
 
-		if op == operationFlush {
+		if op == encoder.OpFlush {
 			data := w.q0State.Flush()
 			if len(data) > 0 {
 				w.err = encoder.WriteOutput(w.dst, data)
@@ -162,14 +155,14 @@ func (w *Writer) writeChunk(p []byte, op int) (n int, err error) {
 // not yet complete until after Close.
 // Flush has a negative impact on compression.
 func (w *Writer) Flush() error {
-	_, err := w.writeChunk(nil, operationFlush)
+	_, err := w.writeChunk(nil, encoder.OpFlush)
 	return err
 }
 
 // Close finishes the compressed stream without closing the underlying writer.
 func (w *Writer) Close() error {
 	// If stream is already closed, it is reported by `writeChunk`.
-	_, err := w.writeChunk(nil, operationFinish)
+	_, err := w.writeChunk(nil, encoder.OpFinish)
 	w.release()
 	return err
 }
@@ -177,7 +170,7 @@ func (w *Writer) Close() error {
 // Write implements io.Writer. Flush or Close must be called to ensure that the
 // encoded bytes are actually flushed to the underlying Writer.
 func (w *Writer) Write(p []byte) (n int, err error) {
-	return w.writeChunk(p, operationProcess)
+	return w.writeChunk(p, encoder.OpProcess)
 }
 
 // WriteString implements io.StringWriter to write a string directly.
