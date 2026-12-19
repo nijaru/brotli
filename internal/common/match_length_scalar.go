@@ -14,6 +14,8 @@ import (
 func FindMatchLengthWithLimit(s1 []byte, s2 []byte, limit uint) uint {
 	matched := uint(0)
 	if limit >= 8 {
+		s1 = s1[:limit]
+		s2 = s2[:limit]
 		for matched+8 <= limit {
 			w1 := binary.LittleEndian.Uint64(s1[matched:])
 			w2 := binary.LittleEndian.Uint64(s2[matched:])

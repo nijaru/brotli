@@ -6,6 +6,25 @@ import (
 	"github.com/nijaru/brotli/internal/common"
 )
 
+func TestPositionRowsBatchOrder(t *testing.T) {
+	var batch, single positionRows[uint32, [4]uint32]
+	batch.reset(4)
+	single.reset(4)
+	// Exercise every collision pattern, including overwriting a full row.
+	for i := uint32(0); i < 256; i++ {
+		pos := uint(i)*4 + 1
+		batch.add4(i&3, i>>2&3, i>>4&3, i>>6, pos)
+		for j := uint(0); j < 4; j++ {
+			single.add(i>>(2*j)&3, pos+j)
+		}
+		for k := range batch.counts {
+			if batch.counts[k] != single.counts[k] || batch.positions[k] != single.positions[k] {
+				t.Fatalf("batch %08b changed row %d", i, k)
+			}
+		}
+	}
+}
+
 func TestDualIndexKeepsLongContext(t *testing.T) {
 	data := make([]byte, 1024)
 	copy(data, "prefix: original phrase")

@@ -2,6 +2,7 @@ package hash
 
 import (
 	"encoding/binary"
+	"math/bits"
 
 	"github.com/nijaru/brotli/internal/common"
 )
@@ -49,6 +50,26 @@ func (r *positionRows[P, R]) add(key uint32, pos uint) {
 	r.counts[key] = n + 1
 }
 
+// add4 loads independent counters together, falling back to ordered
+// inserts when two positions share a row.
+func (r *positionRows[P, R]) add4(a, b, c, d uint32, pos uint) {
+	if a == b || a == c || a == d || b == c || b == d || c == d {
+		r.add(a, pos)
+		r.add(b, pos+1)
+		r.add(c, pos+2)
+		r.add(d, pos+3)
+		return
+	}
+	counts, rows := r.counts, r.positions
+	mask := uint32(len(rows[0]) - 1)
+	i, j, k, l := counts[a], counts[b], counts[c], counts[d]
+	rows[a][i&mask] = P(pos)
+	rows[b][j&mask] = P(pos + 1)
+	rows[c][k&mask] = P(pos + 2)
+	rows[d][l&mask] = P(pos + 3)
+	counts[a], counts[b], counts[c], counts[d] = i+1, j+1, k+1, l+1
+}
+
 func (*dualIndex[P, N, F]) HashTypeLength() uint             { return 8 }
 func (*dualIndex[P, N, F]) StoreLookahead() uint             { return 8 }
 func (*dualIndex[P, N, F]) Initialize(*common.EncoderParams) {}
@@ -76,8 +97,7 @@ func (h *dualIndex[P, N, F]) StitchToPreviousBlock(size, pos uint, data []byte, 
 	}
 }
 
-func (h *dualIndex[P, N, F]) keys(data []byte) (uint32, uint32) {
-	word := binary.LittleEndian.Uint64(data)
+func (h *dualIndex[P, N, F]) keys(word uint64) (uint32, uint32) {
 	a := uint32(word) * KHashMul32 >> (32 - h.bits)
 	return a, uint32(word * kHashMul64Long >> (63 - h.bits))
 }
@@ -124,22 +144,6 @@ func (h *dualIndex[P, N, F]) Store(data []byte, mask, pos uint) {
 
 func (h *dualIndex[P, N, F]) StoreRange(data []byte, mask, start, end uint) {
 	nearShift, farShift := 32-h.bits, 63-h.bits
-	nearRows := h.near.positions
-	nearCounts := h.near.counts
-	nearMask := uint32(len(nearRows[0]) - 1)
-	farRows := h.far.positions
-	farCounts := h.far.counts
-	farMask := uint32(len(farRows[0]) - 1)
-	insert := func(a, b uint32, pos uint) {
-		ncount := nearCounts[a]
-		nrow := &nearRows[a]
-		(*nrow)[ncount&nearMask] = P(pos)
-		nearCounts[a] = ncount + 1
-		fcount := farCounts[b]
-		frow := &farRows[b]
-		(*frow)[fcount&farMask] = P(pos)
-		farCounts[b] = fcount + 1
-	}
 	i := start
 	for ; i+4 <= end; i += 4 {
 		w0 := binary.LittleEndian.Uint64(data[i&mask:])
@@ -150,14 +154,13 @@ func (h *dualIndex[P, N, F]) StoreRange(data []byte, mask, start, end uint) {
 		a1, b1 := uint32(w1)*KHashMul32>>nearShift, uint32(w1*kHashMul64Long>>farShift)
 		a2, b2 := uint32(w2)*KHashMul32>>nearShift, uint32(w2*kHashMul64Long>>farShift)
 		a3, b3 := uint32(w3)*KHashMul32>>nearShift, uint32(w3*kHashMul64Long>>farShift)
-		insert(a0, b0, i)
-		insert(a1, b1, i+1)
-		insert(a2, b2, i+2)
-		insert(a3, b3, i+3)
+		h.near.add4(a0, a1, a2, a3, i)
+		h.far.add4(b0, b1, b2, b3, i)
 	}
 	for ; i < end; i++ {
 		word := binary.LittleEndian.Uint64(data[i&mask:])
-		insert(uint32(word)*KHashMul32>>nearShift, uint32(word*kHashMul64Long>>farShift), i)
+		h.near.add(uint32(word)*KHashMul32>>nearShift, i)
+		h.far.add(uint32(word*kHashMul64Long>>farShift), i)
 	}
 }
 
@@ -236,7 +239,8 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 			}
 		}
 	}
-	a, b := h.keys(data[cur:])
+	curWord := binary.LittleEndian.Uint64(data[cur:])
+	a, b := h.keys(curWord)
 
 	// Probe the far row first. An eight-byte match makes probing the
 	// short row redundant. Keep the loops local to avoid a call per
@@ -259,9 +263,12 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 			if prev+best > mask || data[prev+best] != probe {
 				continue
 			}
-			n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
-			if n < 8 {
+			if maxLen < 8 || binary.LittleEndian.Uint64(data[prev:]) != curWord {
 				continue
+			}
+			n := maxLen
+			if maxLen > 8 {
+				n = 8 + common.FindMatchLengthWithLimit(data[prev+8:], data[cur+8:], maxLen-8)
 			}
 			score := backwardReferenceScore(n, distance)
 			if score > out.Score {
@@ -295,9 +302,14 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 			if prev+best > mask || data[prev+best] != probe {
 				continue
 			}
-			n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
-			if n < 4 {
+			prevWord := binary.LittleEndian.Uint64(data[prev:])
+			diff := prevWord ^ curWord
+			if maxLen < 4 || uint32(diff) != 0 {
 				continue
+			}
+			n := min(maxLen, uint(bits.TrailingZeros64(diff)>>3))
+			if diff == 0 && maxLen > 8 {
+				n += common.FindMatchLengthWithLimit(data[prev+8:], data[cur+8:], maxLen-8)
 			}
 			score := backwardReferenceScore(n, distance)
 			if score > out.Score {

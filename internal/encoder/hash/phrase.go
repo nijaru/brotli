@@ -2,6 +2,7 @@ package hash
 
 import (
 	"encoding/binary"
+	"math/bits"
 
 	"github.com/nijaru/brotli/internal/common"
 )
@@ -102,29 +103,20 @@ func (h *phraseIndex[P, R]) Store(data []byte, mask, pos uint) {
 }
 
 func (h *phraseIndex[P, R]) StoreRange(data []byte, mask, start, end uint) {
-	rows := h.long.positions
-	counts := h.long.counts
-	slotsMask := uint32(len(rows[0]) - 1)
-	insert := func(a, b uint32, pos uint) {
-		h.short[a] = P(pos + 1)
-		n := counts[b]
-		rows[b][n&slotsMask] = P(pos)
-		counts[b] = n + 1
-	}
+	short := h.short
 	i := start
 	for ; i+4 <= end; i += 4 {
 		a0, b0 := h.keys(data[i&mask:])
 		a1, b1 := h.keys(data[(i+1)&mask:])
 		a2, b2 := h.keys(data[(i+2)&mask:])
 		a3, b3 := h.keys(data[(i+3)&mask:])
-		insert(a0, b0, i)
-		insert(a1, b1, i+1)
-		insert(a2, b2, i+2)
-		insert(a3, b3, i+3)
+		short[a0], short[a1], short[a2], short[a3] = P(i+1), P(i+2), P(i+3), P(i+4)
+		h.long.add4(b0, b1, b2, b3, i)
 	}
 	for ; i < end; i++ {
 		a, b := h.keys(data[i&mask:])
-		insert(a, b, i)
+		short[a] = P(i + 1)
+		h.long.add(b, i)
 	}
 }
 
@@ -195,116 +187,41 @@ func (h *phraseIndex[P, R]) FindLongestMatch(dict *common.EncoderDictionary, dat
 		if out.Lookahead {
 			limit = min(limit, min(slots/2, 8))
 		}
-		switch typed := any(row).(type) {
-		case *[8]P:
-			for i := uint32(1); i <= limit; i++ {
-				prev := uint(typed[(count-i)&7])
-				distance := pos - prev
-				if distance-1 >= maxBack {
+
+		for i := uint32(1); i <= limit; i++ {
+			prev := uint((*row)[(count-i)&(slots-1)])
+			distance := pos - prev
+			if distance-1 >= maxBack {
+				break
+			}
+			prev &= mask
+			if prev+best > mask || data[prev+best] != probe {
+				continue
+			}
+			prevWord := binary.LittleEndian.Uint64(data[prev:])
+			diff := prevWord ^ word
+			if diff&0xffffffffff != 0 {
+				continue
+			}
+			n := min(maxLen, uint(bits.TrailingZeros64(diff)>>3))
+			if diff == 0 && maxLen > 8 {
+				n += common.FindMatchLengthWithLimit(data[prev+8:], data[cur+8:], maxLen-8)
+			}
+			if n < 5 {
+				continue
+			}
+			score := backwardReferenceScore(n, distance)
+			if score > out.Score {
+				best = n
+				out.Len, out.Distance, out.Score = n, distance, score
+				if best >= maxLen || cur+best > mask {
 					break
 				}
-				prev &= mask
-				if prev+best > mask || data[prev+best] != probe {
-					continue
-				}
-				n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
-				if n < 5 {
-					continue
-				}
-				score := backwardReferenceScore(n, distance)
-				if score > out.Score {
-					best = n
-					out.Len, out.Distance, out.Score = n, distance, score
-					if best >= maxLen || cur+best > mask {
-						break
-					}
-					probe = data[cur+best]
-				}
+				probe = data[cur+best]
 			}
-			typed[count&7] = P(pos)
-			h.long.counts[b] = count + 1
-		case *[16]P:
-			for i := uint32(1); i <= limit; i++ {
-				prev := uint(typed[(count-i)&15])
-				distance := pos - prev
-				if distance-1 >= maxBack {
-					break
-				}
-				prev &= mask
-				if prev+best > mask || data[prev+best] != probe {
-					continue
-				}
-				n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
-				if n < 5 {
-					continue
-				}
-				score := backwardReferenceScore(n, distance)
-				if score > out.Score {
-					best = n
-					out.Len, out.Distance, out.Score = n, distance, score
-					if best >= maxLen || cur+best > mask {
-						break
-					}
-					probe = data[cur+best]
-				}
-			}
-			typed[count&15] = P(pos)
-			h.long.counts[b] = count + 1
-		case *[32]P:
-			for i := uint32(1); i <= limit; i++ {
-				prev := uint(typed[(count-i)&31])
-				distance := pos - prev
-				if distance-1 >= maxBack {
-					break
-				}
-				prev &= mask
-				if prev+best > mask || data[prev+best] != probe {
-					continue
-				}
-				n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
-				if n < 5 {
-					continue
-				}
-				score := backwardReferenceScore(n, distance)
-				if score > out.Score {
-					best = n
-					out.Len, out.Distance, out.Score = n, distance, score
-					if best >= maxLen || cur+best > mask {
-						break
-					}
-					probe = data[cur+best]
-				}
-			}
-			typed[count&31] = P(pos)
-			h.long.counts[b] = count + 1
-		default:
-			for i := uint32(1); i <= limit; i++ {
-				prev := uint((*row)[(count-i)&(slots-1)])
-				distance := pos - prev
-				if distance-1 >= maxBack {
-					break
-				}
-				prev &= mask
-				if prev+best > mask || data[prev+best] != probe {
-					continue
-				}
-				n := common.FindMatchLengthWithLimit(data[prev:], data[cur:], maxLen)
-				if n < 5 {
-					continue
-				}
-				score := backwardReferenceScore(n, distance)
-				if score > out.Score {
-					best = n
-					out.Len, out.Distance, out.Score = n, distance, score
-					if best >= maxLen || cur+best > mask {
-						break
-					}
-					probe = data[cur+best]
-				}
-			}
-			(*row)[count&(slots-1)] = P(pos)
-			h.long.counts[b] = count + 1
 		}
+		(*row)[count&(slots-1)] = P(pos)
+		h.long.counts[b] = count + 1
 	} else {
 		h.long.add(b, pos)
 	}
