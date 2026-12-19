@@ -28,7 +28,7 @@ Group by input SHA-256 and engine. Compare median throughput across rounds at si
 
 ## Current measured snapshot
 
-Encode is measured at `a3983e5` (the encoder is unchanged since) with `--rounds 2 -n 5`; decode is measured at `21e74bd` with `--rounds 5 -n 7`. Runs used Apple M3 Max (darwin/arm64), Go 1.27.5, C Brotli 1.2.1 and Rust `brotli` 9.1.6. Each cell is compressed bytes (encode) or fixture bytes (decode), followed by median throughput across rounds.
+Encode is measured at `a3983e5` with `--rounds 2 -n 5`; the later encoder change only reuses a pooled workspace wrapper and does not alter compressed output. Decode is measured at `21e74bd` with `--rounds 5 -n 7`. Runs used Apple M3 Max (darwin/arm64), Go 1.27.5, C Brotli 1.2.1 and Rust `brotli` 9.1.6. Each cell is compressed bytes (encode) or fixture bytes (decode), followed by median throughput across rounds.
 
 ### Encode
 
