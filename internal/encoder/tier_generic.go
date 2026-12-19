@@ -1,6 +1,7 @@
 package encoder
 
 import (
+	"io"
 	"math"
 
 	"github.com/nijaru/brotli/internal/common"
@@ -295,7 +296,16 @@ func (s *State) writeOutput(data []byte) {
 		s.blockDst = append(s.blockDst, data...)
 		return
 	}
-	_, s.Err = s.Dst.Write(data)
+	s.Err = WriteOutput(s.Dst, data)
+}
+
+// WriteOutput reports incomplete writes even if the destination omits the error.
+func WriteOutput(dst io.Writer, data []byte) error {
+	n, err := dst.Write(data)
+	if err == nil && n != len(data) {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 func ensureInitialized(s *State) {

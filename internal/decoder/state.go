@@ -110,6 +110,7 @@ type Reader struct {
 	memberStateTail
 
 	// Stream policy and reusable workspace survive member boundaries.
+	pendingErr        error
 	maxWindowBits     uint32
 	ringbuffer        []byte
 	contextMap        []byte
@@ -329,6 +330,9 @@ func decoderHuffmanTreeGroupInit(
 		group.Codes = buf.codes
 	}
 
+	if len(group.HTrees) > int(nTrees) {
+		clear(group.HTrees[nTrees:])
+	}
 	if cap(group.HTrees) >= int(nTrees) {
 		group.HTrees = group.HTrees[:nTrees]
 	} else {

@@ -140,6 +140,10 @@ func releaseStreamWorkspace(s *Reader) {
 		s.blockTypeTrees = nil
 		s.blockLenTrees = nil
 	}
+	s.literalHtree = nil
+	clear(s.literalContextTables[:])
+	s.htreeCommand = nil
+	s.next = nil
 	releaseHuffmanGroup(&s.literalHGroup, &literalCodesPool)
 	releaseHuffmanGroup(&s.insertCopyHGroup, &commandCodesPool)
 	releaseHuffmanGroup(&s.distanceHGroup, &distanceCodesPool)
@@ -172,6 +176,7 @@ func releaseReadBuf(s *Reader) {
 	if s.buf != nil {
 		if s.readBufBox != nil {
 			s.readBufBox.b = s.buf[:readBufSize]
+			s.br.Input = nil
 			readBufPool.Put(s.readBufBox)
 			s.readBufBox = nil
 		}
@@ -189,11 +194,13 @@ func NewReader(src io.Reader) *Reader {
 
 // Reset discards the current stream but retains the decoder workspace.
 func (r *Reader) Reset(src io.Reader) error {
+	r.pendingErr = nil
 	r.reset(src, nil)
 	return nil
 }
 
 func (r *Reader) ResetBytes(src []byte) {
+	r.pendingErr = nil
 	r.reset(nil, src)
 }
 
@@ -202,6 +209,10 @@ func (r *Reader) ResetBytes(src []byte) {
 func (r *Reader) reset(src io.Reader, in []byte) {
 	r.src, r.in = src, in
 	releaseHeaderScratch(r)
+	// Abandoned streams and block decoding skip releaseStreamWorkspace.
+	if cap(r.ringbuffer) > maxPooledRingBuffer {
+		r.ringbuffer, r.ringBufferPooled = nil, nil
+	}
 	r.memberState = memberState{}
 	r.memberStateTail = memberStateTail{}
 	decoderStateInit(r)
@@ -222,7 +233,7 @@ func (r *Reader) SetMaxWindowBits(max int) {
 
 	limit := (1 << uint(max)) + int(kRingBufferWriteAheadSlack)
 	if r.ringbuffer != nil && cap(r.ringbuffer) > limit {
-		r.ringbuffer = nil
+		r.ringbuffer, r.ringBufferPooled = nil, nil
 		r.ringbufferEnd = nil
 		r.ringbufferSize = 0
 		r.ringbufferMask = 0
@@ -273,22 +284,9 @@ func (r *Reader) DecodeBlock(dst []byte, limit int) ([]byte, error) {
 func (r *Reader) Read(p []byte) (n int, err error) {
 	for {
 		if !decoderHasMoreOutput(r) && len(r.in) == 0 {
-			if r.src == nil {
-				if r.state != stateDone {
-					return 0, io.ErrUnexpectedEOF
-				}
-				return 0, io.EOF
+			if err := r.fill(); err != nil || len(r.in) == 0 {
+				return 0, err
 			}
-			r.ensureReadBuf()
-			m, readErr := r.src.Read(r.buf)
-			if m == 0 {
-				if readErr == io.EOF && r.state != stateDone {
-					readErr = io.ErrUnexpectedEOF
-				}
-				// If readErr is `nil`, we just proxy underlying stream behavior.
-				return 0, readErr
-			}
-			r.in = r.buf[:m]
 		}
 
 		if r.state == stateDone && !decoderHasMoreOutput(r) {
@@ -330,20 +328,32 @@ func (r *Reader) Read(p []byte) (n int, err error) {
 			return n, nil
 		}
 
-		if r.src == nil {
-			return 0, io.ErrUnexpectedEOF
-		}
-
-		// Top off the buffer.
-		r.ensureReadBuf()
-		encN, err := r.src.Read(r.buf)
-		if encN == 0 {
-			// Not enough data to complete decoding.
-			if err == io.EOF {
-				return 0, io.ErrUnexpectedEOF
-			}
+		if err := r.fill(); err != nil || len(r.in) == 0 {
 			return 0, err
 		}
-		r.in = r.buf[:encN]
 	}
+}
+
+// A source error belongs after all bytes from the same read, which can
+// span several members. Only an explicit Reset discards a pending error.
+func (r *Reader) fill() error {
+	err := r.pendingErr
+	r.pendingErr = nil
+	if err == nil {
+		if r.src == nil {
+			err = io.EOF
+		} else {
+			r.ensureReadBuf()
+			n, readErr := r.src.Read(r.buf)
+			if n > 0 {
+				r.in, r.pendingErr = r.buf[:n], readErr
+				return nil
+			}
+			err = readErr
+		}
+	}
+	if err == io.EOF && r.state != stateDone {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }

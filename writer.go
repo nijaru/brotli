@@ -147,14 +147,14 @@ func (w *Writer) writeChunk(p []byte, op int) (n int, err error) {
 		if op == operationFlush {
 			data := w.q0State.Flush()
 			if len(data) > 0 {
-				_, w.err = w.dst.Write(data)
+				w.err = encoder.WriteOutput(w.dst, data)
 			}
 			return 0, w.err
 		}
 
 		data := w.q0State.Encode(nil, p, isLast)
 		if len(data) > 0 {
-			_, w.err = w.dst.Write(data)
+			w.err = encoder.WriteOutput(w.dst, data)
 		}
 		return len(p), w.err
 	}
