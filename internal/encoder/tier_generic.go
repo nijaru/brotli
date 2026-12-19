@@ -712,7 +712,7 @@ func chooseContextMode(
 	/* We only do the computation for the option of something else than
 	   CONTEXT_UTF8 for the highest qualities */
 	if params.Quality >= 10 &&
-		!common.IsMostlyUTF8(data, pos, mask, length, common.KMinUTF8Ratio) {
+		!common.IsMostlyUTF8(data, pos, mask, length) {
 		return common.ModeSigned
 	}
 
