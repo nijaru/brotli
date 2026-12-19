@@ -111,7 +111,8 @@ func (h *direct) FindLongestMatch(dict *common.EncoderDictionary, data []byte, m
 func (h *quick) FindLongestMatch(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, limit, back, gap, maxDistance uint, out *SearchResult) {
 	width := h.rotate + 1
 	cur := data[pos&mask:]
-	key := h.key(cur)
+	word := binary.LittleEndian.Uint64(cur)
+	key := uint(word * h.multiplier >> h.shift)
 	row := h.positions[key : key+width]
 	initial := out.Score
 	best := out.Len
@@ -135,23 +136,21 @@ func (h *quick) FindLongestMatch(dict *common.EncoderDictionary, data []byte, ma
 	}
 	for _, slot := range row {
 		prev := data[uint(slot)&mask:]
-		if prev[best] != probe {
+		if prev[best] != probe || binary.LittleEndian.Uint32(prev) != uint32(word) {
 			continue
 		}
 		d := pos - uint(slot)
 		if d == 0 || d > back {
 			continue
 		}
-		n := common.FindMatchLengthWithLimit(prev, cur, limit)
-		if n >= 4 {
-			if score := backwardReferenceScore(n, d); score > out.Score {
-				out.Len, out.Distance, out.Score = n, d, score
-				if n == limit {
-					break
-				}
-				best = n
-				probe = cur[best]
+		n := 4 + common.FindMatchLengthWithLimit(prev[4:], cur[4:], limit-4)
+		if score := backwardReferenceScore(n, d); score > out.Score {
+			out.Len, out.Distance, out.Score = n, d, score
+			if n == limit {
+				break
 			}
+			best = n
+			probe = cur[best]
 		}
 	}
 	row[(pos>>3)&(width-1)] = uint32(pos)

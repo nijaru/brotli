@@ -69,26 +69,19 @@ func (s *State) getStorage(size int) []byte {
 	return s.Storage
 }
 
-func hashTableSize(maxTableSize uint, inputSize uint) uint {
-	htsize := uint(256)
-	for htsize < maxTableSize && htsize < inputSize {
-		htsize <<= 1
+// Q0 and Q1 positions are relative to a fragment of at most 16 MiB.
+func fragmentTable(buf *[]uint32, maxSize, inputSize uint) []uint32 {
+	size := uint(256)
+	for size < maxSize && size < inputSize {
+		size <<= 1
 	}
-
-	return htsize
-}
-
-func getHashTable(s *State, qLevel int, inputSize uint, tableSize *uint) []int {
-	var maxTableSize uint = 1 << 16
-	htsize := hashTableSize(maxTableSize, inputSize)
-	if htsize > s.LargeTableSize {
-		s.LargeTableSize = htsize
-		s.LargeTable = make([]int, htsize)
+	if uint(cap(*buf)) < size {
+		*buf = make([]uint32, size)
+	} else {
+		*buf = (*buf)[:size]
+		clear(*buf)
 	}
-
-	*tableSize = htsize
-	clear(s.LargeTable[:htsize])
-	return s.LargeTable
+	return *buf
 }
 
 func encodeWindowBits(lgwin int, largeWindow bool, lastBytes *uint16, lastBytesBits *byte) {
@@ -176,8 +169,6 @@ func encoderCompressStreamFast(s *State, op int, availableIn *uint, nextIn *[]by
 			maxOutSize := 2*blockSize + 503
 			var storage []byte = nil
 			storageIx := uint(s.LastBytesBits)
-			var tableSize uint
-			var table []int
 
 			if forceFlush && blockSize == 0 {
 				s.StreamState = streamFlushRequested
@@ -188,7 +179,7 @@ func encoderCompressStreamFast(s *State, op int, availableIn *uint, nextIn *[]by
 
 			storage[0] = byte(s.LastBytes)
 			storage[1] = byte(s.LastBytes >> 8)
-			table = getHashTable(s, s.Params.Quality, blockSize, &tableSize)
+			table := fragmentTable(&s.LargeTable, 1<<16, blockSize)
 
 			compressFragmentTwoPass(
 				*nextIn,
@@ -197,7 +188,6 @@ func encoderCompressStreamFast(s *State, op int, availableIn *uint, nextIn *[]by
 				commandBuf,
 				literalBuf,
 				table,
-				tableSize,
 				&storageIx,
 				storage,
 			)
@@ -795,8 +785,6 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 	if s.Plan.Tier == TierQ1 {
 		var storage []byte
 		storageIx := uint(s.LastBytesBits)
-		var tableSize uint
-		var table []int
 
 		if delta == 0 && !isLast {
 			return true
@@ -805,7 +793,7 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 		storage = s.getStorage(int(2*bytes + 503))
 		storage[0] = byte(s.LastBytes)
 		storage[1] = byte(s.LastBytes >> 8)
-		table = getHashTable(s, s.Params.Quality, uint(bytes), &tableSize)
+		table := fragmentTable(&s.LargeTable, 1<<16, uint(bytes))
 		compressFragmentTwoPass(
 			data[wrappedLastProcessedPos&mask:],
 			uint(bytes),
@@ -813,7 +801,6 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 			s.CommandBuf,
 			s.LiteralBuf,
 			table,
-			tableSize,
 			&storageIx,
 			storage,
 		)

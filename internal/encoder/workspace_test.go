@@ -12,7 +12,7 @@ func TestEncoderWorkspaceRetentionBounds(t *testing.T) {
 		storage:       make([]byte, maxPooledEncoderStorage+1),
 		commands:      make([]Command, maxPooledEncoderCommands+1),
 		zopfliMatches: make([]BackwardMatch, maxPooledZopfliMatches+1),
-		largeTable:    make([]int, 64),
+		largeTable:    make([]uint32, 64),
 		hasher:        nil,
 	}
 	w.trim()

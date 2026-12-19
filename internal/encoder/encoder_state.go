@@ -38,8 +38,7 @@ type State struct {
 	PrevByte         byte
 	PrevByte2        byte
 	Storage          []byte
-	LargeTable       []int
-	LargeTableSize   uint
+	LargeTable       []uint32
 	CommandBuf       []uint32
 	LiteralBuf       []byte
 	// Zopfli reusable buffers (Q10-Q11)
@@ -71,8 +70,7 @@ type workspace struct {
 	ringData           []byte
 	commandBuf         []uint32
 	literalBuf         []byte
-	largeTable         []int
-	largeTableSize     uint
+	largeTable         []uint32
 	zopfliNodes        []zopfliNode
 	zopfliMatches      []BackwardMatch
 	zopfliNumMatches   []byte
@@ -130,7 +128,6 @@ func (s *State) ReleaseWorkspace() {
 		commandBuf:         s.CommandBuf,
 		literalBuf:         s.LiteralBuf,
 		largeTable:         s.LargeTable,
-		largeTableSize:     s.LargeTableSize,
 		zopfliNodes:        s.ZopfliNodes,
 		zopfliMatches:      s.ZopfliMatches,
 		zopfliNumMatches:   s.ZopfliNumMatches,
@@ -164,7 +161,6 @@ func (s *State) AttachWorkspace(plan Plan) {
 	s.CommandBuf = ws.commandBuf
 	s.LiteralBuf = ws.literalBuf
 	s.LargeTable = ws.largeTable
-	s.LargeTableSize = ws.largeTableSize
 	s.ZopfliNodes = ws.zopfliNodes
 	s.ZopfliMatches = ws.zopfliMatches
 	s.ZopfliNumMatches = ws.zopfliNumMatches

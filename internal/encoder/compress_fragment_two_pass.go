@@ -66,27 +66,16 @@ func buildAndStoreHuffmanTreeFast(
 	}
 }
 
-func hash1(p []byte, shift uint, length uint) uint32 {
-	var h uint64 = (binary.LittleEndian.Uint64(p) << ((8 - length) * 8)) * uint64(KHashMul32)
-	return uint32(h >> shift)
+func hash1(p []byte, shift uint, mul uint64) uint32 {
+	return uint32(binary.LittleEndian.Uint64(p) * mul >> shift)
 }
 
-func hashBytesAtOffset(v uint64, offset uint, shift uint, length uint) uint32 {
-	common.Assert(offset <= 8-length)
-	{
-		var h uint64 = ((v >> (8 * offset)) << ((8 - length) * 8)) * uint64(KHashMul32)
-		return uint32(h >> shift)
-	}
+func hashBytesAtOffset(v uint64, offset, shift uint, mul uint64) uint32 {
+	return uint32((v >> (8 * offset)) * mul >> shift)
 }
 
-func isMatch1(p1 []byte, p2 []byte, length uint) bool {
-	if binary.LittleEndian.Uint32(p1) != binary.LittleEndian.Uint32(p2) {
-		return false
-	}
-	if length == 4 {
-		return true
-	}
-	return p1[4] == p2[4] && p1[5] == p2[5]
+func isMatch1(p1, p2 []byte, mask uint64) bool {
+	return (binary.LittleEndian.Uint64(p1)^binary.LittleEndian.Uint64(p2))&mask == 0
 }
 
 /*
@@ -286,14 +275,18 @@ func createCommands(
 	block_size uint,
 	input_size uint,
 	base_ip_ptr []byte,
-	table []int,
+	table []uint32,
 	table_bits uint,
 	min_match uint,
 	literals *[]byte,
 	commands *[]uint32,
 ) {
 	var ip int = 0
-	var shift uint = 64 - table_bits
+	shift := 64 - table_bits
+	// The search leaves a full word of lookahead at every probe.
+	// Select four or six bytes once, outside the candidate loops.
+	mul := uint64(KHashMul32) << (64 - 8*min_match)
+	mask := uint64(1)<<(8*min_match) - 1
 	var ip_end int = int(block_size)
 	var base_ip int = -cap(base_ip_ptr) + cap(input)
 	var next_emit int = 0
@@ -315,7 +308,7 @@ func createCommands(
 
 		var next_hash uint32
 		ip++
-		for next_hash = hash1(input[ip:], shift, min_match); ; {
+		for next_hash = hash1(input[ip:], shift, mul); ; {
 			var skip uint32 = 32
 			var next_ip int = ip
 			/* Step 1: Scan forward in the input looking for a 6-byte-long match.
@@ -344,27 +337,26 @@ func createCommands(
 				var bytes_between_hash_lookups uint32 = skip >> 5
 				skip++
 				ip = next_ip
-				common.Assert(hash == hash1(input[ip:], shift, min_match))
 				next_ip = int(uint32(ip) + bytes_between_hash_lookups)
 				if next_ip > ip_limit {
 					goto emit_remainder
 				}
 
-				next_hash = hash1(input[next_ip:], shift, min_match)
+				next_hash = hash1(input[next_ip:], shift, mul)
 				candidate = ip - last_distance
-				if isMatch1(input[ip:], base_ip_ptr[candidate-base_ip:], min_match) {
+				if isMatch1(input[ip:], base_ip_ptr[candidate-base_ip:], mask) {
 					if candidate < ip {
-						table[hash] = int(ip - base_ip)
+						table[hash] = uint32(ip - base_ip)
 						break
 					}
 				}
 
-				candidate = base_ip + table[hash]
+				candidate = base_ip + int(table[hash])
 				common.Assert(candidate >= base_ip)
 				common.Assert(candidate < ip)
 
-				table[hash] = int(ip - base_ip)
-				if isMatch1(input[ip:], base_ip_ptr[candidate-base_ip:], min_match) {
+				table[hash] = uint32(ip - base_ip)
+				if isMatch1(input[ip:], base_ip_ptr[candidate-base_ip:], mask) {
 					break
 				}
 			}
@@ -375,130 +367,65 @@ func createCommands(
 				goto trawl
 			}
 
-			/* Step 2: Emit the found match together with the literal bytes from
-			   "next_emit", and then see if we can find a next match immediately
-			   afterwards. Repeat until we find no match for the input
-			   without emitting some literal bytes. */
+			// The first match follows literals. Adjacent matches use a
+			// copy-only command, but advance the same history.
 			{
-				var base int = ip
-				/* > 0 */
-				var matched uint = min_match + common.FindMatchLengthWithLimit(base_ip_ptr[uint(candidate-base_ip)+min_match:], input[uint(ip)+min_match:], uint(ip_end-ip)-min_match)
-				var distance int = int(base - candidate)
-				/* We have a 6-byte match at ip, and we need to emit bytes in
-				   [next_emit, ip). */
-
-				var insert int = int(base - next_emit)
-				ip += int(matched)
+				distance := ip - candidate
+				matched := min_match + common.FindMatchLengthWithLimit(
+					base_ip_ptr[candidate-base_ip+int(min_match):], input[ip+int(min_match):], uint(ip_end-ip)-min_match)
+				insert := ip - next_emit
 				emitInsertLen(uint32(insert), commands)
-				copy(*literals, input[next_emit:][:uint(insert)])
+				copy(*literals, input[next_emit:ip])
 				*literals = (*literals)[insert:]
 				if distance == last_distance {
 					(*commands)[0] = 64
 					*commands = (*commands)[1:]
 				} else {
 					emitDistance(uint32(distance), commands)
-					last_distance = distance
 				}
-
 				emitCopyLenLastDistance(matched, commands)
-
+				last_distance = distance
+				ip += int(matched)
+			}
+			for {
 				next_emit = ip
 				if ip >= ip_limit {
 					goto emit_remainder
 				}
-				{
-					var input_bytes uint64
-					var cur_hash uint32
-					/* We could immediately start working at ip now, but to improve
-					   compression we first update "table" with the hashes of some
-					   positions within the last copy. */
 
-					var prev_hash uint32
-					if min_match == 4 {
-						input_bytes = binary.LittleEndian.Uint64(input[ip-3:])
-						cur_hash = hashBytesAtOffset(input_bytes, 3, shift, min_match)
-						prev_hash = hashBytesAtOffset(input_bytes, 0, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 3)
-						prev_hash = hashBytesAtOffset(input_bytes, 1, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 2)
-						prev_hash = hashBytesAtOffset(input_bytes, 2, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 1)
-					} else {
-						input_bytes = binary.LittleEndian.Uint64(input[ip-5:])
-						prev_hash = hashBytesAtOffset(input_bytes, 0, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 5)
-						prev_hash = hashBytesAtOffset(input_bytes, 1, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 4)
-						prev_hash = hashBytesAtOffset(input_bytes, 2, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 3)
-						input_bytes = binary.LittleEndian.Uint64(input[ip-2:])
-						cur_hash = hashBytesAtOffset(input_bytes, 2, shift, min_match)
-						prev_hash = hashBytesAtOffset(input_bytes, 0, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 2)
-						prev_hash = hashBytesAtOffset(input_bytes, 1, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 1)
-					}
-
-					candidate = base_ip + table[cur_hash]
-					table[cur_hash] = int(ip - base_ip)
+				// Index the last min_match-1 positions before probing ip.
+				pos := uint32(ip - base_ip)
+				var key uint32
+				if min_match == 4 {
+					word := binary.LittleEndian.Uint64(input[ip-3:])
+					table[hashBytesAtOffset(word, 0, shift, mul)] = pos - 3
+					table[hashBytesAtOffset(word, 1, shift, mul)] = pos - 2
+					table[hashBytesAtOffset(word, 2, shift, mul)] = pos - 1
+					key = hashBytesAtOffset(word, 3, shift, mul)
+				} else {
+					word := binary.LittleEndian.Uint64(input[ip-5:])
+					table[hashBytesAtOffset(word, 0, shift, mul)] = pos - 5
+					table[hashBytesAtOffset(word, 1, shift, mul)] = pos - 4
+					table[hashBytesAtOffset(word, 2, shift, mul)] = pos - 3
+					word = binary.LittleEndian.Uint64(input[ip-2:])
+					table[hashBytesAtOffset(word, 0, shift, mul)] = pos - 2
+					table[hashBytesAtOffset(word, 1, shift, mul)] = pos - 1
+					key = hashBytesAtOffset(word, 2, shift, mul)
 				}
-			}
-
-			for ip-candidate <= maxDistance_compress_fragment && isMatch1(input[ip:], base_ip_ptr[candidate-base_ip:], min_match) {
-				var base int = ip
-				/* We have a 6-byte match at ip, and no need to emit any
-				   literal bytes prior to ip. */
-
-				var matched uint = min_match + common.FindMatchLengthWithLimit(base_ip_ptr[uint(candidate-base_ip)+min_match:], input[uint(ip)+min_match:], uint(ip_end-ip)-min_match)
-				ip += int(matched)
-				last_distance = int(base - candidate) /* > 0 */
+				candidate = base_ip + int(table[key])
+				table[key] = pos
+				if ip-candidate > maxDistance_compress_fragment || !isMatch1(input[ip:], base_ip_ptr[candidate-base_ip:], mask) {
+					break
+				}
+				last_distance = ip - candidate
+				matched := min_match + common.FindMatchLengthWithLimit(
+					base_ip_ptr[candidate-base_ip+int(min_match):], input[ip+int(min_match):], uint(ip_end-ip)-min_match)
 				emitCopyLen(matched, commands)
 				emitDistance(uint32(last_distance), commands)
-
-				next_emit = ip
-				if ip >= ip_limit {
-					goto emit_remainder
-				}
-				{
-					var input_bytes uint64
-					var cur_hash uint32
-					/* We could immediately start working at ip now, but to improve
-					   compression we first update "table" with the hashes of some
-					   positions within the last copy. */
-
-					var prev_hash uint32
-					if min_match == 4 {
-						input_bytes = binary.LittleEndian.Uint64(input[ip-3:])
-						cur_hash = hashBytesAtOffset(input_bytes, 3, shift, min_match)
-						prev_hash = hashBytesAtOffset(input_bytes, 0, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 3)
-						prev_hash = hashBytesAtOffset(input_bytes, 1, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 2)
-						prev_hash = hashBytesAtOffset(input_bytes, 2, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 1)
-					} else {
-						input_bytes = binary.LittleEndian.Uint64(input[ip-5:])
-						prev_hash = hashBytesAtOffset(input_bytes, 0, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 5)
-						prev_hash = hashBytesAtOffset(input_bytes, 1, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 4)
-						prev_hash = hashBytesAtOffset(input_bytes, 2, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 3)
-						input_bytes = binary.LittleEndian.Uint64(input[ip-2:])
-						cur_hash = hashBytesAtOffset(input_bytes, 2, shift, min_match)
-						prev_hash = hashBytesAtOffset(input_bytes, 0, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 2)
-						prev_hash = hashBytesAtOffset(input_bytes, 1, shift, min_match)
-						table[prev_hash] = int(ip - base_ip - 1)
-					}
-
-					candidate = base_ip + table[cur_hash]
-					table[cur_hash] = int(ip - base_ip)
-				}
+				ip += int(matched)
 			}
-
 			ip++
-			next_hash = hash1(input[ip:], shift, min_match)
+			next_hash = hash1(input[ip:], shift, mul)
 		}
 	}
 
@@ -569,13 +496,7 @@ func storeCommands(
 		var code uint32 = cmd & 0xFF
 		var extra uint32 = cmd >> 8
 		common.Assert(code < 128)
-		WriteBits(uint(cmd_depths[code]), uint64(cmd_bits[code]), storage_ix, storage)
-		WriteBits(
-			uint(storeCommands_kNumExtraBits[code]),
-			uint64(extra),
-			storage_ix,
-			storage,
-		)
+		writeCodeExtra(cmd_depths[code], cmd_bits[code], uint(storeCommands_kNumExtraBits[code]), uint64(extra), storage_ix, storage)
 		if code < 24 {
 			var insert uint32 = storeCommands_kInsertOffset[code] + extra
 			var j uint32
@@ -645,7 +566,7 @@ func compressFragmentTwoPassImpl(
 	is_last bool,
 	command_buf []uint32,
 	literal_buf []byte,
-	table []int,
+	table []uint32,
 	table_bits uint,
 	min_match uint,
 	storage_ix *uint,
@@ -703,8 +624,8 @@ Compresses "input" string to the "*storage" buffer as one or more complete
 	REQUIRES: "input_size" is less or equal to maximal metablock size (1 << 24).
 	REQUIRES: "command_buf" and "literal_buf" point to at least
 	           kCompressFragmentTwoPassBlockSize long arrays.
-	REQUIRES: All elements in "table[0..table_size-1]" are initialized to zero.
-	REQUIRES: "table_size" is a power of two
+	REQUIRES: The table is zeroed.
+	REQUIRES: The table length is a power of two
 	OUTPUT: maximal copy distance <= |input_size|
 	OUTPUT: maximal copy distance <= BROTLI_MAX_BACKWARD_LIMIT(18)
 */
@@ -714,13 +635,12 @@ func compressFragmentTwoPass(
 	is_last bool,
 	command_buf []uint32,
 	literal_buf []byte,
-	table []int,
-	table_size uint,
+	table []uint32,
 	storage_ix *uint,
 	storage []byte,
 ) {
 	var initial_storage_ix uint = *storage_ix
-	var table_bits uint = uint(common.Log2FloorNonZero(table_size))
+	var table_bits uint = uint(common.Log2FloorNonZero(uint(len(table))))
 	var min_match uint
 	if table_bits <= 15 {
 		min_match = 4

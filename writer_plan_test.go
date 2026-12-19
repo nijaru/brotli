@@ -4,11 +4,25 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"testing"
 
 	upstream "github.com/andybalholm/brotli"
 )
+
+func TestQ0LargeIncompressibleFragment(t *testing.T) {
+	if testing.Short() {
+		t.Skip("16 MiB fragment boundary")
+	}
+	src := make([]byte, 1<<24+37)
+	_, _ = rand.NewChaCha8([32]byte{}).Read(src)
+	wire := Encode(nil, src, 0)
+	got, err := DecodeLimit(nil, wire, len(src))
+	if err != nil || !bytes.Equal(got, src) {
+		t.Fatalf("decoded %d bytes: %v", len(got), err)
+	}
+}
 
 func TestQ0WindowHeaders(t *testing.T) {
 	src := bytes.Repeat([]byte("window header"), 300)

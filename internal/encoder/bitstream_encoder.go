@@ -1630,9 +1630,13 @@ func storeDataWithHuffmanCodes(
 	for _, cmd := range commands {
 		var cmd_code uint = uint(cmd.Cmd_prefix_)
 		var j uint
-		WriteBits(uint(cmd_depth[cmd_code]), uint64(cmd_bits[cmd_code]), storage_ix, storage)
 		n, bits := commandExtra(&cmd)
-		WriteBits(n, bits, storage_ix, storage)
+		if n <= 40 {
+			writeCodeExtra(cmd_depth[cmd_code], cmd_bits[cmd_code], n, bits, storage_ix, storage)
+		} else {
+			WriteBits(uint(cmd_depth[cmd_code]), uint64(cmd_bits[cmd_code]), storage_ix, storage)
+			WriteBits(n, bits, storage_ix, storage)
+		}
 		for j = uint(cmd.Insert_len_); j != 0; j-- {
 			var literal byte = input[pos&mask]
 			WriteBits(uint(lit_depth[literal]), uint64(lit_bits[literal]), storage_ix, storage)
@@ -1647,13 +1651,7 @@ func storeDataWithHuffmanCodes(
 			}
 			var distnumextra uint32 = uint32(cmd.Dist_prefix_) >> 10
 			var distextra uint32 = cmd.Dist_extra_
-			WriteBits(
-				uint(dist_depth[dist_code]),
-				uint64(dist_bits[dist_code]),
-				storage_ix,
-				storage,
-			)
-			WriteBits(uint(distnumextra), uint64(distextra), storage_ix, storage)
+			writeCodeExtra(dist_depth[dist_code], dist_bits[dist_code], uint(distnumextra), uint64(distextra), storage_ix, storage)
 		}
 	}
 }

@@ -2,6 +2,7 @@ package encoder
 
 import (
 	"encoding/binary"
+	"sync"
 
 	"github.com/nijaru/brotli/internal/common"
 )
@@ -20,7 +21,6 @@ func assert(b bool) {
 
 const (
 	maxDistance    = 262128
-	minMatchLen    = 5
 	firstBlockSize = 3 << 15
 	mergeBlockSize = 1 << 16
 )
@@ -50,12 +50,28 @@ type Encoder struct {
 	CmdBits        [128]uint16
 	CmdCode        [512]byte
 	CmdCodeNumbits uint
-	table          []int
+	table          []uint32
 	storage        []byte
 
 	lastBytes     uint16
 	lastBytesBits byte
 	wroteHeader   bool
+}
+
+var q0Pool sync.Pool
+
+// AcquireQ0 returns an exclusively owned encoder. Call Reset before use.
+func AcquireQ0() *Encoder {
+	if e, ok := q0Pool.Get().(*Encoder); ok {
+		return e
+	}
+	return new(Encoder)
+}
+
+// Release returns the encoder and its scratch after output has been consumed.
+func (e *Encoder) Release() {
+	trimRetainedSlice(&e.storage, maxPooledEncoderStorage)
+	q0Pool.Put(e)
 }
 
 func (e *Encoder) Reset(lgwin uint) {
@@ -71,14 +87,6 @@ func (e *Encoder) Reset(lgwin uint) {
 	e.lastBytes = 0
 	e.lastBytesBits = 0
 	e.wroteHeader = false
-}
-
-func (e *Encoder) getTable(size uint) []int {
-	if uint(len(e.table)) < size {
-		e.table = make([]int, size)
-	}
-	clear(e.table[:size])
-	return e.table[:size]
 }
 
 func (e *Encoder) getStorage(size uint) []byte {
@@ -99,19 +107,10 @@ func (e *Encoder) Encode(dst []byte, src []byte, lastBlock bool) []byte {
 	if len(dst) > 0 {
 		copy(storage, dst)
 	}
-	var storageIx uint = uint(len(dst)) << 3
-
-	if e.lastBytesBits > 0 {
-		storage[storageIx>>3] = byte(e.lastBytes)
-		storageIx += uint(e.lastBytesBits)
-	}
-
-	if (storageIx & 7) != 0 {
-		storage[storageIx>>3] &= (1 << (storageIx & 7)) - 1
-	} else {
-		storage[storageIx>>3] = 0
-	}
-	clear(storage[(storageIx+7)>>3:])
+	// Only the partial byte survives between fragments. WriteBits
+	// overwrites a full word, so the rest of the scratch need not be zero.
+	storageIx := uint(len(dst))*8 + uint(e.lastBytesBits)
+	storage[len(dst)] = byte(e.lastBytes) & ((1 << e.lastBytesBits) - 1)
 
 	if !e.wroteHeader {
 		var header uint16
@@ -122,26 +121,25 @@ func (e *Encoder) Encode(dst []byte, src []byte, lastBlock bool) []byte {
 	}
 
 	if inputSize > 0 {
-		maxTableSize := uint(1 << 15)
-		tableSize := uint(256)
-		for tableSize < maxTableSize && tableSize < inputSize {
-			tableSize <<= 1
+		// The uncompressed fallback represents a fragment with one
+		// metablock, so it must fit the 24-bit length field.
+		for len(src) > 0 {
+			n := min(len(src), 1<<24)
+			table := fragmentTable(&e.table, 1<<15, uint(n))
+			e.compressFragmentFast(
+				src[:n],
+				uint(n),
+				lastBlock && n == len(src),
+				table,
+				e.CmdDepths[:],
+				e.CmdBits[:],
+				&e.CmdCodeNumbits,
+				e.CmdCode[:],
+				&storageIx,
+				storage,
+			)
+			src = src[n:]
 		}
-		table := e.getTable(tableSize)
-
-		e.compressFragmentFast(
-			src,
-			inputSize,
-			lastBlock,
-			table,
-			tableSize,
-			e.CmdDepths[:],
-			e.CmdBits[:],
-			&e.CmdCodeNumbits,
-			e.CmdCode[:],
-			&storageIx,
-			storage,
-		)
 	} else if lastBlock {
 		WriteBits(1, 1, &storageIx, storage) // islast
 		WriteBits(1, 1, &storageIx, storage) // isempty
@@ -394,19 +392,16 @@ func q0EmitInsertLen(
 		var nbits uint32 = common.Log2FloorNonZero(tail) - 1
 		var prefix uint = tail >> nbits
 		var inscode uint = uint(nbits<<1) + prefix + 42
-		WriteBits(uint(depth[inscode]), uint64(bits[inscode]), storage_ix, storage)
-		WriteBits(uint(nbits), uint64(tail)-(uint64(prefix)<<nbits), storage_ix, storage)
+		writeCodeExtra(depth[inscode], bits[inscode], uint(nbits), uint64(tail)-(uint64(prefix)<<nbits), storage_ix, storage)
 		histo[inscode]++
 	} else if insertlen < 2114 {
 		var tail uint = insertlen - 66
 		var nbits uint32 = common.Log2FloorNonZero(tail)
 		var code uint = uint(nbits + 50)
-		WriteBits(uint(depth[code]), uint64(bits[code]), storage_ix, storage)
-		WriteBits(uint(nbits), uint64(tail)-(1<<nbits), storage_ix, storage)
+		writeCodeExtra(depth[code], bits[code], uint(nbits), uint64(tail)-(1<<nbits), storage_ix, storage)
 		histo[code]++
 	} else {
-		WriteBits(uint(depth[61]), uint64(bits[61]), storage_ix, storage)
-		WriteBits(12, uint64(insertlen)-2114, storage_ix, storage)
+		writeCodeExtra(depth[61], bits[61], 12, uint64(insertlen)-2114, storage_ix, storage)
 		histo[61]++
 	}
 }
@@ -420,12 +415,10 @@ func emitLongInsertLen(
 	storage []byte,
 ) {
 	if insertlen < 22594 {
-		WriteBits(uint(depth[62]), uint64(bits[62]), storage_ix, storage)
-		WriteBits(14, uint64(insertlen)-6210, storage_ix, storage)
+		writeCodeExtra(depth[62], bits[62], 14, uint64(insertlen)-6210, storage_ix, storage)
 		histo[62]++
 	} else {
-		WriteBits(uint(depth[63]), uint64(bits[63]), storage_ix, storage)
-		WriteBits(24, uint64(insertlen)-22594, storage_ix, storage)
+		writeCodeExtra(depth[63], bits[63], 24, uint64(insertlen)-22594, storage_ix, storage)
 		histo[63]++
 	}
 }
@@ -447,19 +440,16 @@ func q0EmitCopyLen(
 		var nbits uint32 = common.Log2FloorNonZero(tail) - 1
 		var prefix uint = tail >> nbits
 		var code uint = uint(nbits<<1) + prefix + 20
-		WriteBits(uint(depth[code]), uint64(bits[code]), storage_ix, storage)
-		WriteBits(uint(nbits), uint64(tail)-(uint64(prefix)<<nbits), storage_ix, storage)
+		writeCodeExtra(depth[code], bits[code], uint(nbits), uint64(tail)-(uint64(prefix)<<nbits), storage_ix, storage)
 		histo[code]++
 	} else if copylen < 2118 {
 		var tail uint = copylen - 70
 		var nbits uint32 = common.Log2FloorNonZero(tail)
 		var code uint = uint(nbits + 28)
-		WriteBits(uint(depth[code]), uint64(bits[code]), storage_ix, storage)
-		WriteBits(uint(nbits), uint64(tail)-(1<<nbits), storage_ix, storage)
+		writeCodeExtra(depth[code], bits[code], uint(nbits), uint64(tail)-(1<<nbits), storage_ix, storage)
 		histo[code]++
 	} else {
-		WriteBits(uint(depth[39]), uint64(bits[39]), storage_ix, storage)
-		WriteBits(24, uint64(copylen)-2118, storage_ix, storage)
+		writeCodeExtra(depth[39], bits[39], 24, uint64(copylen)-2118, storage_ix, storage)
 		histo[39]++
 	}
 }
@@ -481,14 +471,12 @@ func q0EmitCopyLenLastDistance(
 		var nbits uint32 = common.Log2FloorNonZero(tail) - 1
 		var prefix uint = tail >> nbits
 		var code uint = uint(nbits<<1) + prefix + 4
-		WriteBits(uint(depth[code]), uint64(bits[code]), storage_ix, storage)
-		WriteBits(uint(nbits), uint64(tail)-(uint64(prefix)<<nbits), storage_ix, storage)
+		writeCodeExtra(depth[code], bits[code], uint(nbits), uint64(tail)-(uint64(prefix)<<nbits), storage_ix, storage)
 		histo[code]++
 	} else if copylen < 136 {
 		var tail uint = copylen - 8
 		var code uint = uint((tail >> 5) + 30)
-		WriteBits(uint(depth[code]), uint64(bits[code]), storage_ix, storage)
-		WriteBits(5, uint64(tail)&31, storage_ix, storage)
+		writeCodeExtra(depth[code], bits[code], 5, uint64(tail)&31, storage_ix, storage)
 		WriteBits(uint(depth[64]), uint64(bits[64]), storage_ix, storage)
 		histo[code]++
 		histo[64]++
@@ -496,14 +484,12 @@ func q0EmitCopyLenLastDistance(
 		var tail uint = copylen - 72
 		var nbits uint32 = common.Log2FloorNonZero(tail)
 		var code uint = uint(nbits + 28)
-		WriteBits(uint(depth[code]), uint64(bits[code]), storage_ix, storage)
-		WriteBits(uint(nbits), uint64(tail)-(1<<nbits), storage_ix, storage)
+		writeCodeExtra(depth[code], bits[code], uint(nbits), uint64(tail)-(1<<nbits), storage_ix, storage)
 		WriteBits(uint(depth[64]), uint64(bits[64]), storage_ix, storage)
 		histo[code]++
 		histo[64]++
 	} else {
-		WriteBits(uint(depth[39]), uint64(bits[39]), storage_ix, storage)
-		WriteBits(24, uint64(copylen)-2120, storage_ix, storage)
+		writeCodeExtra(depth[39], bits[39], 24, uint64(copylen)-2120, storage_ix, storage)
 		WriteBits(uint(depth[64]), uint64(bits[64]), storage_ix, storage)
 		histo[39]++
 		histo[64]++
@@ -523,22 +509,26 @@ func q0EmitDistance(
 	var prefix uint = (d >> nbits) & 1
 	var offset uint = (2 + prefix) << nbits
 	var distcode uint = uint(2*(nbits-1) + uint32(prefix) + 80)
-	WriteBits(uint(depth[distcode]), uint64(bits[distcode]), storage_ix, storage)
-	WriteBits(uint(nbits), uint64(d-offset), storage_ix, storage)
+	writeCodeExtra(depth[distcode], bits[distcode], uint(nbits), uint64(d-offset), storage_ix, storage)
 	histo[distcode]++
 }
 
 func emitLiterals(
 	input []byte,
-	len uint,
+	count uint,
 	depth []byte,
 	bits []uint16,
 	storage_ix *uint,
 	storage []byte,
 ) {
-	var j uint
-	for j = 0; j < len; j++ {
-		var lit byte = input[j]
+	for count >= 2 {
+		a, b := input[0], input[1]
+		writeCodeExtra(depth[a], bits[a], uint(depth[b]), uint64(bits[b]), storage_ix, storage)
+		input = input[2:]
+		count -= 2
+	}
+	if count != 0 {
+		lit := input[0]
 		WriteBits(uint(depth[lit]), uint64(bits[lit]), storage_ix, storage)
 	}
 }
@@ -654,7 +644,7 @@ func (e *Encoder) compressFragmentFastImpl(
 	in []byte,
 	input_size uint,
 	is_last bool,
-	table []int,
+	table []uint32,
 	table_bits uint,
 	cmd_depth []byte,
 	cmd_bits []uint16,
@@ -667,7 +657,7 @@ func (e *Encoder) compressFragmentFastImpl(
 	var cmd_histo [128]uint32
 	var ip_end int
 	var next_emit int = 0
-	var base_ip int = 0
+
 	var input int = 0
 	var lit_depth [256]byte
 	var lit_bits [256]uint16
@@ -675,10 +665,7 @@ func (e *Encoder) compressFragmentFastImpl(
 	var ip int
 	var last_distance int
 
-	maxDistance := int((1 << e.Lgwin) - 16)
-	if maxDistance > 262128 {
-		maxDistance = 262128
-	}
+	maxBack := min(maxDistance, 1<<e.Lgwin-common.WindowGap)
 
 	var metablockStart int = input
 	var block_size uint = min(input_size, firstBlockSize)
@@ -737,32 +724,26 @@ emit_commands:
 					goto emit_remainder
 				}
 				next_hash = hash5(in[next_ip:], shift)
+				slot := table[hash_val]
+				table[hash_val] = uint32(ip)
 				candidate = ip - last_distance
-				if isMatch5(in[ip:], in[candidate:]) {
-					if candidate < ip {
-						table[hash_val] = int(ip - base_ip)
-						break
-					}
+				if candidate < ip && isMatch5(in[ip:], in[candidate:]) {
+					break
 				}
-				candidate = base_ip + table[hash_val]
-				table[hash_val] = int(ip - base_ip)
+				candidate = int(slot)
 				if isMatch5(in[ip:], in[candidate:]) {
 					break
 				}
 			}
 
-			if ip-candidate > maxDistance {
+			if ip-candidate > maxBack {
 				goto trawl
 			}
 
 			{
-				var base int = ip
-				var matched uint = 5 + common.FindMatchLengthWithLimit(in[candidate+5:], in[ip+5:], uint(ip_end-ip)-5)
-				var distance int = base - candidate
-				var insertlen uint = uint(base - next_emit)
-
-				ip += int(matched)
-
+				distance := ip - candidate
+				matched := 5 + common.FindMatchLengthWithLimit(in[candidate+5:], in[ip+5:], uint(ip_end-ip)-5)
+				insertlen := uint(ip - next_emit)
 				if insertlen < 6210 {
 					q0EmitInsertLen(
 						insertlen,
@@ -773,9 +754,9 @@ emit_commands:
 						storage,
 					)
 				} else if shouldUseUncompressedMode(uint(next_emit-metablockStart), insertlen, literal_ratio) {
-					emitUncompressedMetaBlock1(in[metablockStart:], in[base:], mlen_storage_ix-3, storage_ix, storage)
-					input_size -= uint(base - input)
-					input = base
+					emitUncompressedMetaBlock1(in[metablockStart:], in[ip:], mlen_storage_ix-3, storage_ix, storage)
+					input_size -= uint(ip - input)
+					input = ip
 					next_emit = input
 					goto next_block
 				} else {
@@ -810,62 +791,28 @@ emit_commands:
 					storage_ix,
 					storage,
 				)
-
+				ip += int(matched)
+			}
+			for {
 				next_emit = ip
 				if ip >= ip_limit {
 					goto emit_remainder
 				}
-				{
-					var input_bytes uint64 = binary.LittleEndian.Uint64(in[ip-3:])
-					var h0 uint32 = hashAtOffset(input_bytes, 0, shift)
-					table[h0] = int(ip - base_ip - 3)
-					var h1 uint32 = hashAtOffset(input_bytes, 1, shift)
-					table[h1] = int(ip - base_ip - 2)
-					var h2 uint32 = hashAtOffset(input_bytes, 2, shift)
-					table[h2] = int(ip - base_ip - 1)
-
-					var cur_hash uint32 = hashAtOffset(input_bytes, 3, shift)
-					candidate = base_ip + table[cur_hash]
-					table[cur_hash] = int(ip - base_ip)
-				}
-			}
-
-			for isMatch5(in[ip:], in[candidate:]) {
-				var base int = ip
-				var matched uint = 5 + common.FindMatchLengthWithLimit(in[candidate+5:], in[ip+5:], uint(ip_end-ip)-5)
-				if ip-candidate > maxDistance {
+				word := binary.LittleEndian.Uint64(in[ip-3:])
+				table[hashAtOffset(word, 0, shift)] = uint32(ip - 3)
+				table[hashAtOffset(word, 1, shift)] = uint32(ip - 2)
+				table[hashAtOffset(word, 2, shift)] = uint32(ip - 1)
+				key := hashAtOffset(word, 3, shift)
+				candidate = int(table[key])
+				table[key] = uint32(ip)
+				if ip-candidate > maxBack || !isMatch5(in[ip:], in[candidate:]) {
 					break
 				}
-
-				ip += int(matched)
-				last_distance = int(base - candidate)
+				last_distance = ip - candidate
+				matched := 5 + common.FindMatchLengthWithLimit(in[candidate+5:], in[ip+5:], uint(ip_end-ip)-5)
 				q0EmitCopyLen(matched, cmd_depth, cmd_bits, cmd_histo[:], storage_ix, storage)
-				q0EmitDistance(
-					uint(last_distance),
-					cmd_depth,
-					cmd_bits,
-					cmd_histo[:],
-					storage_ix,
-					storage,
-				)
-
-				next_emit = ip
-				if ip >= ip_limit {
-					goto emit_remainder
-				}
-				{
-					var input_bytes uint64 = binary.LittleEndian.Uint64(in[ip-3:])
-					var h0 uint32 = hashAtOffset(input_bytes, 0, shift)
-					table[h0] = int(ip - base_ip - 3)
-					var h1 uint32 = hashAtOffset(input_bytes, 1, shift)
-					table[h1] = int(ip - base_ip - 2)
-					var h2 uint32 = hashAtOffset(input_bytes, 2, shift)
-					table[h2] = int(ip - base_ip - 1)
-
-					var cur_hash uint32 = hashAtOffset(input_bytes, 3, shift)
-					candidate = base_ip + table[cur_hash]
-					table[cur_hash] = int(ip - base_ip)
-				}
+				q0EmitDistance(uint(last_distance), cmd_depth, cmd_bits, cmd_histo[:], storage_ix, storage)
+				ip += int(matched)
 			}
 			ip++
 			next_hash = hash5(in[ip:], shift)
@@ -930,8 +877,7 @@ func (e *Encoder) compressFragmentFast(
 	input []byte,
 	input_size uint,
 	is_last bool,
-	table []int,
-	table_size uint,
+	table []uint32,
 	cmd_depth []byte,
 	cmd_bits []uint16,
 	cmd_code_numbits *uint,
@@ -953,7 +899,7 @@ func (e *Encoder) compressFragmentFast(
 		input_size,
 		is_last,
 		table,
-		uint(common.Log2FloorNonZero(table_size)),
+		uint(common.Log2FloorNonZero(uint(len(table)))),
 		cmd_depth,
 		cmd_bits,
 		cmd_code_numbits,

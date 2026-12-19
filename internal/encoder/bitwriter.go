@@ -70,6 +70,12 @@ func WriteBits(n_bits uint, bits uint64, pos *uint, array []byte) {
 	*pos += n_bits
 }
 
+// writeCodeExtra emits a Huffman code and its extra bits in one store.
+// The code is at most 15 bits and the combined width must not exceed 56.
+func writeCodeExtra(depth byte, code uint16, n uint, extra uint64, pos *uint, dst []byte) {
+	WriteBits(uint(depth)+n, uint64(code)|extra<<(depth&15), pos, dst)
+}
+
 func WriteSingleBit(bit bool, pos *uint, array []byte) {
 	if bit {
 		WriteBits(1, 1, pos, array)

@@ -55,7 +55,7 @@ type Writer struct {
 	err  error
 	plan encoder.Plan
 
-	q0State      encoder.Encoder
+	q0State      *encoder.Encoder
 	genericState encoder.State
 }
 
@@ -103,6 +103,10 @@ func writerPlan(config WriterConfig) encoder.Plan {
 func (w *Writer) release() {
 	w.dst, w.err = nil, nil
 	w.genericState.ReleaseWorkspace()
+	if w.q0State != nil {
+		w.q0State.Release()
+		w.q0State = nil
+	}
 }
 
 // Reset discards buffered data and starts a new stream with the same configuration.
@@ -115,6 +119,9 @@ func (w *Writer) Reset(dst io.Writer) {
 	lgwin := uint(w.plan.Lgwin)
 
 	if w.plan.Tier == encoder.TierQ0 {
+		if w.q0State == nil {
+			w.q0State = encoder.AcquireQ0()
+		}
 		w.q0State.Reset(lgwin)
 	} else {
 		w.genericState.AttachWorkspace(w.plan)
