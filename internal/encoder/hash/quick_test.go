@@ -8,6 +8,8 @@ import (
 	"github.com/nijaru/brotli/internal/common"
 )
 
+func (h *quickTable) tableForTest() *quickTable { return h }
+
 func TestQuickSlidingRows(t *testing.T) {
 	data := pseudoRandom(4096 + 8)
 	for _, tc := range []struct {
@@ -16,10 +18,7 @@ func TestQuickSlidingRows(t *testing.T) {
 	}{{2, 16, 1, 5}, {3, 16, 2, 5}, {4, 17, 4, 5}, {54, 20, 4, 7}} {
 		h := newHasher(common.HasherParams{Type_: tc.kind})
 		h.Initialize(nil)
-		q, ok := h.(*quick)
-		if !ok {
-			q = &h.(*direct).quick
-		}
+		q := h.(interface{ tableForTest() *quickTable }).tableForTest()
 		// Include a physical wrap and a partially filled rotation group.
 		h.StoreRange(data, 4095, 4077, 4351)
 		want := make(map[uint]uint32)

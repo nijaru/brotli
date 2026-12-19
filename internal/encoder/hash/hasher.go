@@ -289,11 +289,11 @@ func newIndex[P position](p common.HasherParams) Handle {
 func newHasher(p common.HasherParams) Handle {
 	switch p.Type_ {
 	case 2:
-		return newQuick(16, 1, 5, true)
+		return newQuick[[1]uint32](16, 5, true)
 	case 3:
-		return newQuick(16, 2, 5, false)
+		return newQuick[[2]uint32](16, 5, false)
 	case 4:
-		return newQuick(17, 4, 5, true)
+		return newQuick[[4]uint32](17, 5, true)
 	case 5:
 		return &h5{}
 	case 6:
@@ -329,7 +329,7 @@ func newHasher(p common.HasherParams) Handle {
 			numLastDistancesToCheck: 16,
 		}
 	case 54:
-		return newQuick(20, 4, 7, false)
+		return newQuick[[4]uint32](20, 7, false)
 	case 55:
 		return &hashComposite{
 			ha: newHasher(common.HasherParams{Type_: 54}),
