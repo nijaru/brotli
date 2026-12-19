@@ -19,8 +19,7 @@ import (
 	"testing"
 	"time"
 
-	andybrotli "github.com/andybalholm/brotli"
-	"github.com/xyproto/randomstring"
+	upstream "github.com/andybalholm/brotli"
 )
 
 func pseudoRandomBytes(n int) []byte {
@@ -102,7 +101,8 @@ func TestWriterConfigClampQ0LGWin(t *testing.T) {
 	}
 }
 
-func TestIssue22(t *testing.T) {
+// Regression for andybalholm/brotli#22.
+func TestWriterMultiBlockAllQualities(t *testing.T) {
 	f, err := os.Open("testdata/issue22.gz")
 	if err != nil {
 		t.Fatalf("Error opening test data file: %v", err)
@@ -140,9 +140,6 @@ func TestIssue22(t *testing.T) {
 		}
 		if err := checkCompressedData(out.Bytes(), data); err != nil {
 			t.Errorf("Level %d: Error decompressing data: %v", level, err)
-		} else {
-			t.Logf("Level %d: Compressed size: %d", level, out.Len())
-			t.Logf("Level %d: Success!", level)
 		}
 	}
 }
@@ -617,57 +614,40 @@ func BenchmarkBlockDecode(b *testing.B) {
 	}
 }
 
-func TestIssue51(t *testing.T) {
-	for i := 65536; i <= 65536*4; i += 65536 {
-		t.Run("compress data length: "+strconv.Itoa(i)+"bytes", func(t *testing.T) {
-			dataStr := randomstring.HumanFriendlyString(i)
-			dataBytes := []byte(dataStr)
-			buf := bytes.Buffer{}
-			w := NewWriterLevel(&buf, 4)
-
-			n, err := w.Write(dataBytes)
-			if err != nil {
-				t.Fatalf("Error while compressing data: %v", err)
-			}
-			if n != len(dataBytes) {
-				t.Fatalf("Bytes written (%d) != len(databytes) (%d)", n, len(dataBytes))
-			}
-			err = w.Close()
-			if err != nil {
-				t.Fatalf("Error closing writer: %v", err)
-			}
-
-			r := NewReader(&buf)
-			dst := make([]byte, len(dataBytes)+100)
-			p := dst
-			total := 0
-			for {
-				n1, err1 := r.Read(p)
-				if err1 != nil {
-					if err1 != io.EOF {
-						t.Fatal(err1)
-					}
-					break
+// Regression for andybalholm/brotli#51: single writes at 64 KiB boundaries.
+func TestWriterQ4BlockMultiples(t *testing.T) {
+	for n := 64 << 10; n <= 256<<10; n += 64 << 10 {
+		t.Run(fmt.Sprintf("%dKiB", n>>10), func(t *testing.T) {
+			// Alternate vowels and consonants for reproducible, compressible text.
+			data := pseudoRandomBytes(n)
+			for i, v := range data {
+				alphabet := "bcdfghjklmnpqrstvwxyz"
+				if i%2 == 0 {
+					alphabet = "aeiou"
 				}
-				total += n1
-				p = p[n1:]
+				data[i] = alphabet[int(v)%len(alphabet)]
 			}
-			if !bytes.Equal(dst[:total], dataBytes) {
-				t.Fatal("Decompressed bytes don't match")
+			var buf bytes.Buffer
+			w := NewWriterLevel(&buf, 4)
+			if written, err := w.Write(data); err != nil || written != n {
+				t.Fatalf("Write = %d, %v; want %d, nil", written, err, n)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(NewReader(&buf))
+			if err != nil || !bytes.Equal(got, data) {
+				t.Fatalf("decoded %d bytes, want %d: %v", len(got), n, err)
 			}
 		})
 	}
 }
 
-func TestIssue58(t *testing.T) {
+// Regression for andybalholm/brotli#58.
+func TestReaderRejectsPlainYAML(t *testing.T) {
 	content := []byte("---\nthis-is-not-brotli: \"it is actually yaml\"")
-	input := bytes.NewBuffer(content)
-
-	r := NewReader(input)
-
-	buf, err := io.ReadAll(r)
-	if err == nil {
-		t.Fatalf("expected error, got none and read:\n%x\n%s\n%v", buf, buf, buf)
+	if _, err := io.ReadAll(NewReader(bytes.NewReader(content))); err == nil {
+		t.Fatal("accepted plain YAML as Brotli")
 	}
 }
 
@@ -690,39 +670,37 @@ func TestCrossDecoderCompatibility(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for level := BestSpeed; level <= BestCompression; level++ {
 				t.Run(fmt.Sprintf("Level_%d", level), func(t *testing.T) {
-					// 1. Compress with OUR encoder
 					var compressedBuf bytes.Buffer
-					w := NewWriterWithConfig(&compressedBuf, WriterConfig{Quality: level})
-					w.Write(tc.data)
+					w := NewWriterLevel(&compressedBuf, level)
+					if _, err := w.Write(tc.data); err != nil {
+						t.Fatal(err)
+					}
 					if err := w.Close(); err != nil {
 						t.Fatalf("our encoder failed to close: %v", err)
 					}
 
-					// 2. Decompress with STANDARDIZED andybalholm decoder
-					r := andybrotli.NewReader(bytes.NewReader(compressedBuf.Bytes()))
+					r := upstream.NewReader(bytes.NewReader(compressedBuf.Bytes()))
 					decompressed, err := io.ReadAll(r)
 					if err != nil {
-						t.Fatalf("andybalholm failed to decompress our output: %v", err)
+						t.Fatalf("upstream failed to decompress our output: %v", err)
 					}
 					if !bytes.Equal(tc.data, decompressed) {
 						t.Fatalf("decompressed data mismatch")
 					}
 
-					// 3. Compress with STANDARDIZED andybalholm encoder
 					var stdCompressedBuf bytes.Buffer
-					stdW := andybrotli.NewWriterLevel(&stdCompressedBuf, level)
+					stdW := upstream.NewWriterLevel(&stdCompressedBuf, level)
 					if _, err := stdW.Write(tc.data); err != nil {
-						t.Fatalf("andybalholm failed to write: %v", err)
+						t.Fatalf("upstream failed to write: %v", err)
 					}
 					if err := stdW.Close(); err != nil {
-						t.Fatalf("andybalholm failed to close: %v", err)
+						t.Fatalf("upstream failed to close: %v", err)
 					}
 
-					// 4. Decompress with OUR decoder
 					ourR := NewReader(bytes.NewReader(stdCompressedBuf.Bytes()))
 					ourDecompressed, err := io.ReadAll(ourR)
 					if err != nil {
-						t.Fatalf("our decoder failed to decompress andybalholm output: %v", err)
+						t.Fatalf("our decoder failed to decompress upstream output: %v", err)
 					}
 					if !bytes.Equal(tc.data, ourDecompressed) {
 						t.Fatalf("our decompressed data mismatch")
