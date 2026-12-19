@@ -209,7 +209,6 @@ type memberStateTail struct {
 	isUncompressed            uint
 	isMetadata                uint
 	shouldWrapRingbuffer      uint
-	cannyRingbufferAllocation uint
 	largeWindow               bool
 	sizeNibbles               uint
 	windowBits                uint32
@@ -230,57 +229,20 @@ type huffmanCodeBuf struct {
 	codes []common.HuffmanCode
 }
 
-func decoderStateInit(s *Reader) bool {
-	s.errorCode = 0 /* BROTLI_DECODER_NO_ERROR */
-
+// decoderStateInit sets the nonzero defaults after reset clears both
+// member-state structs. The window policy survives member boundaries.
+func decoderStateInit(s *Reader) {
 	s.br.Init()
-	s.state = stateUninited
 	s.largeWindow = true
-	s.substateMetablockHeader = stateMetablockHeaderNone
-	s.substateTreeGroup = stateTreeGroupNone
-	s.substateContextMap = stateContextMapNone
-	s.substateUncompressed = stateUncompressedNone
-	s.substateHuffman = stateHuffmanNone
-	s.substateDecodeUint8 = stateDecodeUint8None
-	s.substate_read_blockLength = stateReadBlockLengthNone
-
-	s.bufferLength = 0
-	s.loopCounter = 0
-	s.pos = 0
-	s.rbRoundtrips = 0
-	s.partialPosOut = 0
-
-	s.ringbufferSize = 0
-	s.new_ringbufferSize = 0
-	s.ringbufferMask = 0
-
-	s.sub_loopCounter = 0
-
-	s.isLastMetablock = 0
-	s.isUncompressed = 0
-	s.isMetadata = 0
-	s.shouldWrapRingbuffer = 0
-	s.cannyRingbufferAllocation = 1
-
-	s.windowBits = 0
 	if s.maxWindowBits == 0 {
 		s.maxWindowBits = common.LargeMaxWbits
 	}
-	s.maxDistance = 0
-	s.distRb[0] = 16
-	s.distRb[1] = 15
-	s.distRb[2] = 11
-	s.distRb[3] = 4
-	s.distRbIdx = 0
-
+	s.distRb = [4]int{16, 15, 11, 4}
 	s.headerScratch = acquireHeaderScratch()
 	s.symbolLists.Storage = s.symbolsListsArray[:]
 	s.symbolLists.Offset = common.HuffmanMaxCodeLength + 1
-
 	s.dictionary = common.GetDictionary()
 	s.transforms = common.GetTransforms()
-
-	return true
 }
 
 func decoderStateMetablockBegin(s *Reader) {
@@ -305,17 +267,7 @@ func decoderStateMetablockBegin(s *Reader) {
 	s.contextLookup = nil
 }
 
-func decoderStateCleanupAfterMetablock(s *Reader) {
-}
-
-func decoderHuffmanTreeGroupInit(
-	s *Reader,
-	group *huffmanGroup,
-	alphabetSize uint32,
-	maxSymbol uint32,
-	nTrees uint32,
-	codesPool *sync.Pool,
-) bool {
+func (group *huffmanGroup) init(alphabetSize, maxSymbol, nTrees uint32, codesPool *sync.Pool) {
 	var max_table_size uint = uint(common.KMaxHuffmanTableSize[(alphabetSize+31)>>5])
 	group.AlphabetSize = uint16(alphabetSize)
 	group.MaxSymbol = uint16(maxSymbol)
@@ -338,5 +290,4 @@ func decoderHuffmanTreeGroupInit(
 	} else {
 		group.HTrees = make([][]common.HuffmanCode, nTrees)
 	}
-	return true
 }

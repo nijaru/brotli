@@ -2,6 +2,7 @@ package decoder
 
 import (
 	"encoding/binary"
+	"math/bits"
 	"unsafe"
 
 	"github.com/nijaru/brotli/internal/common"
@@ -51,7 +52,6 @@ const (
 	decoderErrorDictionaryNotSet            = -19
 	decoderErrorInvalidArguments            = -20
 	decoderErrorAllocContextModes           = -21
-	decoderErrorAllocTreeGroups             = -22
 	decoderErrorAllocContextMap             = -25
 	decoderErrorAllocBlockTypeTrees         = -30
 	decoderErrorUnreachable                 = -31
@@ -440,16 +440,6 @@ func safeReadSymbol(table []common.HuffmanCode, br *common.BitReader, result *ui
 	return safeDecodeSymbol(table, br, result)
 }
 
-func log2Floor(x uint32) uint32 {
-	var result uint32 = 0
-	for x != 0 {
-		x >>= 1
-		result++
-	}
-
-	return result
-}
-
 /*
 Reads (s->symbol + 1) symbols.
 
@@ -458,7 +448,7 @@ Reads (s->symbol + 1) symbols.
 */
 func readSimpleHuffmanSymbols(alphabet_size uint32, max_symbol uint32, s *Reader) int {
 	var br *common.BitReader = &s.br
-	var max_bits uint32 = log2Floor(alphabet_size - 1)
+	var max_bits uint32 = uint32(bits.Len32(alphabet_size - 1))
 	var i uint32 = s.sub_loopCounter
 	/* max_bits == 1..11; symbol == 0..3; 1..44 bits will be read. */
 
@@ -1551,13 +1541,9 @@ func calculateRingBufferSize(s *Reader) {
 		min_size = output_size
 	}
 
-	if !(s.cannyRingbufferAllocation == 0) {
-		/* Reduce ring buffer size to save memory when server is unscrupulous.
-		   In worst case memory usage might be 1.5x bigger for a short period of
-		   ring buffer reallocation. */
-		for new_ringbufferSize>>1 >= min_size {
-			new_ringbufferSize >>= 1
-		}
+	// Use the smallest power of two that holds the required history.
+	for new_ringbufferSize>>1 >= min_size {
+		new_ringbufferSize >>= 1
 	}
 
 	s.new_ringbufferSize = new_ringbufferSize
@@ -2738,7 +2724,6 @@ func (s *Reader) decodeMember(out *output) int {
 					num_distanceCodes = uint32(common.DistanceAlphabetSize(uint(s.distancePostfixBits), uint(num_direct_codes), common.MaxDistanceBits))
 					maxDistSymbol = num_distanceCodes
 				}
-				var allocation_success bool = true
 				result = decodeContextMap(
 					s.numBlockTypes[2]<<common.DistanceContextBits,
 					&s.numDistHtrees,
@@ -2749,42 +2734,9 @@ func (s *Reader) decodeMember(out *output) int {
 					break
 				}
 
-				if !decoderHuffmanTreeGroupInit(
-					s,
-					&s.literalHGroup,
-					common.NumLiteralSymbols,
-					common.NumLiteralSymbols,
-					s.num_literalHtrees,
-					&literalCodesPool,
-				) {
-					allocation_success = false
-				}
-
-				if !decoderHuffmanTreeGroupInit(
-					s,
-					&s.insertCopyHGroup,
-					common.NumCommandSymbols,
-					common.NumCommandSymbols,
-					s.numBlockTypes[1],
-					&commandCodesPool,
-				) {
-					allocation_success = false
-				}
-
-				if !decoderHuffmanTreeGroupInit(
-					s,
-					&s.distanceHGroup,
-					num_distanceCodes,
-					maxDistSymbol,
-					s.numDistHtrees,
-					&distanceCodesPool,
-				) {
-					allocation_success = false
-				}
-
-				if !allocation_success {
-					return saveErrorCode(s, decoderErrorAllocTreeGroups)
-				}
+				s.literalHGroup.init(common.NumLiteralSymbols, common.NumLiteralSymbols, s.num_literalHtrees, &literalCodesPool)
+				s.insertCopyHGroup.init(common.NumCommandSymbols, common.NumCommandSymbols, s.numBlockTypes[1], &commandCodesPool)
+				s.distanceHGroup.init(num_distanceCodes, maxDistSymbol, s.numDistHtrees, &distanceCodesPool)
 
 				s.loopCounter = 0
 				s.state = stateTreeGroup
@@ -2874,7 +2826,6 @@ func (s *Reader) decodeMember(out *output) int {
 				break
 			}
 
-			decoderStateCleanupAfterMetablock(s)
 			if s.isLastMetablock == 0 {
 				s.state = stateMetablockBegin
 				break
@@ -2975,8 +2926,6 @@ func decoderErrorString(c int) string {
 		return "INVALID_ARGUMENTS"
 	case decoderErrorAllocContextModes:
 		return "CONTEXT_MODES"
-	case decoderErrorAllocTreeGroups:
-		return "TREE_GROUPS"
 	case decoderErrorAllocContextMap:
 		return "CONTEXT_MAP"
 	case decoderErrorAllocBlockTypeTrees:
