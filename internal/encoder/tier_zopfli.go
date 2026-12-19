@@ -961,7 +961,8 @@ func createHqZopfliBackwardReferences(
 		// Start with one candidate per byte rather than four. Grow only
 		// when a denser parse needs room for another complete search.
 		if cap(matches)-start < MaxNumMatchesH10 {
-			size := max(int(num_bytes), 2*cap(matches), start+MaxNumMatchesH10)
+			growth := max(cap(matches)/4, 1<<15)
+			size := max(int(num_bytes), cap(matches)+growth, start+MaxNumMatchesH10)
 			next := make([]BackwardMatch, start, size)
 			copy(next, matches)
 			matches = next

@@ -80,6 +80,29 @@ type workspace struct {
 	zopfliCostDist     []float32
 }
 
+// Bound retained buffers for unusually large streams while keeping normal
+// high-quality workspaces reusable. Plan-owned matcher rows have fixed,
+// already bounded footprints; these fields scale with input or window size.
+const (
+	maxPooledEncoderRing     = 9 << 20
+	maxPooledEncoderStorage  = 4 << 20
+	maxPooledEncoderCommands = 128 << 10
+	maxPooledZopfliMatches   = 1 << 20
+)
+
+func trimRetainedSlice[T any](buf *[]T, maxCap int) {
+	if cap(*buf) > maxCap {
+		*buf = nil
+	}
+}
+
+func (w *workspace) trim() {
+	trimRetainedSlice(&w.ringData, maxPooledEncoderRing)
+	trimRetainedSlice(&w.storage, maxPooledEncoderStorage)
+	trimRetainedSlice(&w.commands, maxPooledEncoderCommands)
+	trimRetainedSlice(&w.zopfliMatches, maxPooledZopfliMatches)
+}
+
 var workspacePools sync.Map // map[Plan]*sync.Pool of *workspace
 
 func workspacePool(plan Plan) *sync.Pool {
@@ -133,6 +156,7 @@ func (s *State) ReleaseWorkspace() {
 	s.Dst = nil
 	s.Err = nil
 	s.work = nil
+	ws.trim()
 	workspacePool(s.Plan).Put(ws)
 }
 

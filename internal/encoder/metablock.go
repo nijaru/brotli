@@ -59,8 +59,30 @@ func GetMetaBlockSplit() *MetaBlockSplit {
 	return mb
 }
 
-func FreeMetaBlockSplit(mb *MetaBlockSplit) {
+const (
+	maxRetainedLiteralHistograms  = 1024
+	maxRetainedCommandHistograms  = 256
+	maxRetainedDistanceHistograms = 256
+	maxRetainedSplitBlocks        = 8192
+)
+
+func (mb *MetaBlockSplit) trim() {
 	mb.split.trim()
+	trimRetainedSlice(&mb.Literal_histograms, maxRetainedLiteralHistograms)
+	trimRetainedSlice(&mb.Literal_histograms_temp, maxRetainedLiteralHistograms)
+	trimRetainedSlice(&mb.Command_histograms, maxRetainedCommandHistograms)
+	trimRetainedSlice(&mb.Distance_histograms, maxRetainedDistanceHistograms)
+	trimRetainedSlice(&mb.Distance_histograms_temp, maxRetainedDistanceHistograms)
+	trimRetainedSlice(&mb.Literal_split.Types, maxRetainedSplitBlocks)
+	trimRetainedSlice(&mb.Literal_split.Lengths, maxRetainedSplitBlocks)
+	trimRetainedSlice(&mb.Command_split.Types, maxRetainedSplitBlocks)
+	trimRetainedSlice(&mb.Command_split.Lengths, maxRetainedSplitBlocks)
+	trimRetainedSlice(&mb.Distance_split.Types, maxRetainedSplitBlocks)
+	trimRetainedSlice(&mb.Distance_split.Lengths, maxRetainedSplitBlocks)
+}
+
+func FreeMetaBlockSplit(mb *MetaBlockSplit) {
+	mb.trim()
 	metaBlockPool.Put(mb)
 }
 
