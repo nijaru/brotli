@@ -31,6 +31,61 @@ func testParity(t *testing.T, data []byte) {
 	}
 }
 
+func TestQ0Pair(t *testing.T) {
+	// Compare the packed store to independent symbol and extra-bit writes.
+	// Long codes exercise the two-store fallback at every bit alignment.
+	var depth [128]byte
+	var codes [128]uint16
+	for i := range depth {
+		depth[i], codes[i] = 15, uint16(i*137)&0x7fff
+	}
+	for _, n := range []uint{3, 9, 10, 69, 70, 133, 134, 2117, 2118, 65535} {
+		for _, d := range []uint{0, 1, 4, 1025, 1<<24 - 16} {
+			for _, insert := range []bool{false, true} {
+				if !insert && d == 0 {
+					continue
+				}
+				for start := range uint(8) {
+					var got, want [24]byte
+					var hist, expected [128]uint32
+					i, j := start, start
+					q0EmitPair(d, n, insert, &depth, &codes, &hist, &i, got[:])
+					emit := func(code int, width uint, extra uint64) {
+						expected[code]++
+						WriteBits(uint(depth[code]), uint64(codes[code]), &j, want[:])
+						WriteBits(width, extra, &j, want[:])
+					}
+					dist := func() {
+						if d == 0 {
+							emit(64, 0, 0)
+							return
+						}
+						dc := GetDistanceCode(int(d))
+						emit(64+dc.Code, dc.NExtra, dc.ExtraBits)
+					}
+					if insert {
+						dist()
+					}
+					c := GetCopyLengthCode(n)
+					code := int(c) + 16
+					if insert && c < 16 {
+						code = int(c)
+					}
+					emit(code, uint(GetCopyExtra(c)), uint64(n)-uint64(GetCopyBase(c)))
+					if !insert {
+						dist()
+					} else if c >= 16 {
+						emit(64, 0, 0)
+					}
+					if i != j || got != want || hist != expected {
+						t.Fatalf("length %d distance %d insert %t start %d", n, d, insert, start)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestEncoderParity(t *testing.T) {
 	t.Run("Hello", func(t *testing.T) { testParity(t, []byte("hello")) })
 	t.Run("1KB", func(t *testing.T) {

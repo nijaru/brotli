@@ -56,6 +56,32 @@ func GetCopyLengthCode(copylen uint) uint16 {
 	}
 }
 
+type copyPrefix struct {
+	code, extra uint8
+}
+
+func computeCopyPrefix(n uint) copyPrefix {
+	code := GetCopyLengthCode(n)
+	return copyPrefix{uint8(code), uint8(GetCopyExtra(code))}
+}
+
+// Q0 emits short copies frequently. Zopfli prices consecutive lengths
+// up to its search limit. Both use the same length-dependent fields.
+var copyPrefixes = func() [MaxZopfliLenQuality11 + 1]copyPrefix {
+	var prefixes [MaxZopfliLenQuality11 + 1]copyPrefix
+	for n := 2; n < len(prefixes); n++ {
+		prefixes[n] = computeCopyPrefix(uint(n))
+	}
+	return prefixes
+}()
+
+func copyPrefixForLength(n uint) copyPrefix {
+	if n < uint(len(copyPrefixes)) {
+		return copyPrefixes[n]
+	}
+	return computeCopyPrefix(n)
+}
+
 func CombineLengthCodes(inscode uint16, copycode uint16, use_last_distance bool) uint16 {
 	var bits64 uint16 = uint16(copycode&0x7 | (inscode&0x7)<<3)
 	if use_last_distance && inscode < 8 && copycode < 16 {

@@ -423,94 +423,46 @@ func emitLongInsertLen(
 	}
 }
 
-func q0EmitCopyLen(
-	copylen uint,
-	depth []byte,
-	bits []uint16,
-	histo []uint32,
-	storage_ix *uint,
-	storage []byte,
-) {
-	if copylen < 10 {
-		var code uint = copylen + 14
-		WriteBits(uint(depth[code]), uint64(bits[code]), storage_ix, storage)
-		histo[code]++
-	} else if copylen < 134 {
-		var tail uint = copylen - 6
-		var nbits uint32 = common.Log2FloorNonZero(tail) - 1
-		var prefix uint = tail >> nbits
-		var code uint = uint(nbits<<1) + prefix + 20
-		writeCodeExtra(depth[code], bits[code], uint(nbits), uint64(tail)-(uint64(prefix)<<nbits), storage_ix, storage)
-		histo[code]++
-	} else if copylen < 2118 {
-		var tail uint = copylen - 70
-		var nbits uint32 = common.Log2FloorNonZero(tail)
-		var code uint = uint(nbits + 28)
-		writeCodeExtra(depth[code], bits[code], uint(nbits), uint64(tail)-(1<<nbits), storage_ix, storage)
-		histo[code]++
-	} else {
-		writeCodeExtra(depth[39], bits[39], 24, uint64(copylen)-2118, storage_ix, storage)
-		histo[39]++
+// An insert already accounts for two bytes of the match and emits its
+// distance first. Consecutive copies use the opposite order. Pack the
+// two symbols into one store whenever their combined width allows it.
+func q0EmitPair(distance, n uint, afterInsert bool, depth *[128]byte, bits *[128]uint16, histo *[128]uint32, pos *uint, dst []byte) {
+	distCode := uint(64) // Zero selects the previous distance.
+	var distLen uint
+	var extra uint64
+	if distance != 0 {
+		d := distance + 3
+		distLen = uint(common.Log2FloorNonZero(d)) - 1
+		distCode = 78 + 2*distLen + ((d >> distLen) & 1)
+		extra = uint64(d & ((1 << distLen) - 1))
 	}
-}
+	distBits := uint64(bits[distCode]) | extra<<(depth[distCode]&15)
+	distLen += uint(depth[distCode])
+	histo[distCode]++
 
-func q0EmitCopyLenLastDistance(
-	copylen uint,
-	depth []byte,
-	bits []uint16,
-	histo []uint32,
-	storage_ix *uint,
-	storage []byte,
-) {
-	if copylen < 12 {
-		var code uint = copylen - 4
-		WriteBits(uint(depth[code]), uint64(bits[code]), storage_ix, storage)
-		histo[code]++
-	} else if copylen < 72 {
-		var tail uint = copylen - 8
-		var nbits uint32 = common.Log2FloorNonZero(tail) - 1
-		var prefix uint = tail >> nbits
-		var code uint = uint(nbits<<1) + prefix + 4
-		writeCodeExtra(depth[code], bits[code], uint(nbits), uint64(tail)-(uint64(prefix)<<nbits), storage_ix, storage)
-		histo[code]++
-	} else if copylen < 136 {
-		var tail uint = copylen - 8
-		var code uint = uint((tail >> 5) + 30)
-		writeCodeExtra(depth[code], bits[code], 5, uint64(tail)&31, storage_ix, storage)
-		WriteBits(uint(depth[64]), uint64(bits[64]), storage_ix, storage)
-		histo[code]++
-		histo[64]++
-	} else if copylen < 2120 {
-		var tail uint = copylen - 72
-		var nbits uint32 = common.Log2FloorNonZero(tail)
-		var code uint = uint(nbits + 28)
-		writeCodeExtra(depth[code], bits[code], uint(nbits), uint64(tail)-(1<<nbits), storage_ix, storage)
-		WriteBits(uint(depth[64]), uint64(bits[64]), storage_ix, storage)
-		histo[code]++
-		histo[64]++
+	p := copyPrefixForLength(n)
+	copyCode := p.code + 16
+	if afterInsert && p.code < 16 {
+		copyCode = p.code
+	}
+	copyLen := uint(depth[copyCode]) + uint(p.extra)
+	copyBits := uint64(bits[copyCode]) | uint64(n-uint(GetCopyBase(uint16(p.code))))<<(depth[copyCode]&15)
+	histo[copyCode]++
+	if afterInsert {
+		distBits, copyBits = copyBits, distBits
+		distLen, copyLen = copyLen, distLen
+	}
+	if copyLen+distLen <= 56 {
+		WriteBits(copyLen+distLen, copyBits|distBits<<copyLen, pos, dst)
 	} else {
-		writeCodeExtra(depth[39], bits[39], 24, uint64(copylen)-2120, storage_ix, storage)
-		WriteBits(uint(depth[64]), uint64(bits[64]), storage_ix, storage)
-		histo[39]++
+		WriteBits(copyLen, copyBits, pos, dst)
+		WriteBits(distLen, distBits, pos, dst)
+	}
+	// Longer copies cannot encode the last distance implicitly.
+	if afterInsert && p.code >= 16 {
+		WriteBits(uint(depth[64]), uint64(bits[64]), pos, dst)
 		histo[64]++
 	}
-}
-
-func q0EmitDistance(
-	distance uint,
-	depth []byte,
-	bits []uint16,
-	histo []uint32,
-	storage_ix *uint,
-	storage []byte,
-) {
-	var d uint = distance + 3
-	var nbits uint32 = common.Log2FloorNonZero(d) - 1
-	var prefix uint = (d >> nbits) & 1
-	var offset uint = (2 + prefix) << nbits
-	var distcode uint = uint(2*(nbits-1) + uint32(prefix) + 80)
-	writeCodeExtra(depth[distcode], bits[distcode], uint(nbits), uint64(d-offset), storage_ix, storage)
-	histo[distcode]++
 }
 
 func emitLiterals(
@@ -655,6 +607,7 @@ func (e *Encoder) compressFragmentFastImpl(
 ) {
 	var shift uint = 64 - table_bits
 	var cmd_histo [128]uint32
+	depths, codes := (*[128]byte)(cmd_depth), (*[128]uint16)(cmd_bits)
 	var ip_end int
 	var next_emit int = 0
 
@@ -772,25 +725,11 @@ emit_commands:
 				)
 
 				if distance == last_distance {
-					WriteBits(
-						uint(cmd_depth[64]),
-						uint64(cmd_bits[64]),
-						storage_ix,
-						storage,
-					)
-					cmd_histo[64]++
+					distance = 0
 				} else {
-					q0EmitDistance(uint(distance), cmd_depth, cmd_bits, cmd_histo[:], storage_ix, storage)
 					last_distance = distance
 				}
-				q0EmitCopyLenLastDistance(
-					matched,
-					cmd_depth,
-					cmd_bits,
-					cmd_histo[:],
-					storage_ix,
-					storage,
-				)
+				q0EmitPair(uint(distance), matched-2, true, depths, codes, &cmd_histo, storage_ix, storage)
 				ip += int(matched)
 			}
 			for {
@@ -810,8 +749,7 @@ emit_commands:
 				}
 				last_distance = ip - candidate
 				matched := 5 + common.FindMatchLengthWithLimit(in[candidate+5:], in[ip+5:], uint(ip_end-ip)-5)
-				q0EmitCopyLen(matched, cmd_depth, cmd_bits, cmd_histo[:], storage_ix, storage)
-				q0EmitDistance(uint(last_distance), cmd_depth, cmd_bits, cmd_histo[:], storage_ix, storage)
+				q0EmitPair(uint(last_distance), matched, false, depths, codes, &cmd_histo, storage_ix, storage)
 				ip += int(matched)
 			}
 			ip++
