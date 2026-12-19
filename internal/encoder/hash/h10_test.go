@@ -46,6 +46,22 @@ func TestH10ShortJoins(t *testing.T) {
 	}
 }
 
+func TestH10ForestRetention(t *testing.T) {
+	var h H10
+	h.Initialize(&common.EncoderParams{Lgwin: 25})
+	h.forest = make([]uint32, 0, 2*maxPooledForestNodes+1)
+	h.TrimForest()
+	if h.forest != nil {
+		t.Fatal("oversized forest retained")
+	}
+	h.Prepare(false, 512, nil)
+	h.StitchToPreviousBlock(512, 0, make([]byte, 1024), 1023)
+	h.TrimForest()
+	if len(h.forest) != 1024 {
+		t.Fatal("small forest not rebuilt and retained")
+	}
+}
+
 func TestH10ForestGrowth(t *testing.T) {
 	var h H10
 	h.Initialize(&common.EncoderParams{Lgwin: 30, Size_hint: 512})

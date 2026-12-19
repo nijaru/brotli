@@ -125,6 +125,37 @@ func TestWriterPoolReleasesDestinationAcrossQualitySwitch(t *testing.T) {
 	}
 }
 
+func TestWriterReleasesWorkspaceOnFailureAndBlockReturn(t *testing.T) {
+	dst := &failingPoolDestination{err: errors.New("destination failed")}
+	w := NewWriterLevel(dst, 5)
+	src := bytes.Repeat([]byte("reusable workspace"), 1024)
+	if _, err := w.Write(src); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); !errors.Is(err, dst.err) {
+		t.Fatalf("Close = %v, want destination error", err)
+	}
+	check := func() {
+		t.Helper()
+		s := &w.genericState
+		if w.dst != nil || w.err != nil || s.Dst != nil || s.Err != nil ||
+			s.Storage != nil || s.Hasher_ != nil || s.Ringbuffer_.Data_ != nil || s.Commands != nil {
+			t.Fatal("writer retained a destination or workspace")
+		}
+	}
+	check()
+	w.Reset(nil)
+	wire := w.genericState.EncodeBlock(nil, src)
+	if w.genericState.Ringbuffer_.Data_ == nil {
+		t.Fatal("expected block history before return")
+	}
+	NewWriterPool(0).Put(w)
+	check()
+	if got, err := Decode(nil, wire); err != nil || !bytes.Equal(got, src) {
+		t.Fatalf("block after failed close: len=%d err=%v", len(got), err)
+	}
+}
+
 type failingPoolDestination struct {
 	err error
 }

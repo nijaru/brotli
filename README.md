@@ -68,7 +68,8 @@ internal working buffers for later writers with the same configuration through
 a `sync.Pool`, so the runtime can reclaim them under memory pressure. Oversized
 transient buffers are not retained: rings above 9 MiB, output storage above
 4 MiB, command slices above 128K entries, and Zopfli match caches above 1M
-entries are released instead of pooled. Match-index tables are bounded by the
+entries are released instead of pooled. Q10–11 also drop tree storage above
+32 MiB. Other match-index tables are bounded by the
 configured quality and window (roughly 20 MiB for the Q9 dual index), and
 metablock scratch buffers are trimmed separately after each block.
 `Reader.Reset` and `Reader.ResetBytes` keep the configured limits and restart

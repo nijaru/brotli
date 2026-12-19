@@ -81,8 +81,7 @@ type workspace struct {
 }
 
 // Bound retained buffers for unusually large streams while keeping normal
-// high-quality workspaces reusable. Plan-owned matcher rows have fixed,
-// already bounded footprints; these fields scale with input or window size.
+// high-quality workspaces reusable. Only H10 grows its index with input.
 const (
 	maxPooledEncoderRing     = 9 << 20
 	maxPooledEncoderStorage  = 4 << 20
@@ -97,6 +96,9 @@ func trimRetainedSlice[T any](buf *[]T, maxCap int) {
 }
 
 func (w *workspace) trim() {
+	if h, ok := w.hasher.(*H10); ok {
+		h.TrimForest()
+	}
 	trimRetainedSlice(&w.ringData, maxPooledEncoderRing)
 	trimRetainedSlice(&w.storage, maxPooledEncoderStorage)
 	trimRetainedSlice(&w.commands, maxPooledEncoderCommands)
@@ -113,16 +115,13 @@ func workspacePool(plan Plan) *sync.Pool {
 	return v.(*sync.Pool)
 }
 
-// ReleaseWorkspace detaches and retains the large buffers after a stream
-// completes. Scalar state and stream ownership stay with the caller.
+// ReleaseWorkspace ends ownership of the stream, even on failure or
+// abandonment. A subsequent pool return after Close is a no-op.
 func (s *State) ReleaseWorkspace() {
-	if s == nil {
+	if s.work == nil {
 		return
 	}
 	ws := s.work
-	if ws == nil {
-		ws = &workspace{}
-	}
 	*ws = workspace{
 		hasher:             s.Hasher_,
 		commands:           s.Commands,
@@ -138,39 +137,21 @@ func (s *State) ReleaseWorkspace() {
 		zopfliLiteralCosts: s.ZopfliLiteralCosts,
 		zopfliCostDist:     s.ZopfliCostDist,
 	}
-	s.Hasher_ = nil
-	s.Commands = nil
-	s.Storage = nil
-	s.Ringbuffer_.Data_ = nil
-	s.Ringbuffer_.Buffer_ = nil
-	s.CommandBuf = nil
-	s.LiteralBuf = nil
-	s.LargeTable = nil
-	s.LargeTableSize = 0
-	s.ZopfliNodes = nil
-	s.ZopfliMatches = nil
-	s.ZopfliNumMatches = nil
-	s.ZopfliLiteralCosts = nil
-	s.ZopfliCostDist = nil
-	s.blockDst = nil
-	s.Dst = nil
-	s.Err = nil
-	s.work = nil
+	plan := s.Plan
+	*s = State{}
 	ws.trim()
-	workspacePool(s.Plan).Put(ws)
+	workspacePool(plan).Put(ws)
 }
 
 // AttachWorkspace restores retained buffers for a stream with the same Plan.
 // Existing state, such as a Reset on an open Writer, is left untouched.
 func (s *State) AttachWorkspace(plan Plan) {
-	if s == nil {
-		return
-	}
-	if s.Hasher_ != nil || s.Commands != nil || s.Storage != nil || s.Ringbuffer_.Data_ != nil || s.CommandBuf != nil || s.LiteralBuf != nil || s.LargeTable != nil || s.ZopfliNodes != nil || s.ZopfliMatches != nil {
+	if s.work != nil {
 		return
 	}
 	ws, _ := workspacePool(plan).Get().(*workspace)
 	if ws == nil {
+		s.work = new(workspace)
 		return
 	}
 	s.work = ws
@@ -189,10 +170,13 @@ func (s *State) AttachWorkspace(plan Plan) {
 	s.ZopfliNumMatches = ws.zopfliNumMatches
 	s.ZopfliLiteralCosts = ws.zopfliLiteralCosts
 	s.ZopfliCostDist = ws.zopfliCostDist
+	// State now owns the buffers. Do not pin old arrays if they grow.
+	*ws = workspace{}
 }
 
 // InitState initializes or resets the encoder state.
 func InitState(s *State, plan Plan) {
+	s.Dst, s.Err, s.blockDst = nil, nil, nil
 	// The binary tree indexes its forest by window size.
 	if s.Plan.Lgwin != plan.Lgwin {
 		s.Hasher_ = nil

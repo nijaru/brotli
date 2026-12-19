@@ -55,6 +55,9 @@ func GetMetaBlockSplit() *MetaBlockSplit {
 		mb.Literal_histograms = mb.Literal_histograms[:0]
 		mb.Command_histograms = mb.Command_histograms[:0]
 		mb.Distance_histograms = mb.Distance_histograms[:0]
+		mb.Literal_histograms_size = 0
+		mb.Command_histograms_size = 0
+		mb.Distance_histograms_size = 0
 	}
 	return mb
 }

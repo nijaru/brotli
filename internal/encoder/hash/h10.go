@@ -32,12 +32,22 @@ type H10 struct {
 	forest     []uint32
 }
 
+const maxPooledForestNodes = 4 << 20
+
+// TrimForest drops links beyond the default 22-bit window. The next
+// stream rebuilds its roots in Prepare and grows links before stitching.
+func (h *H10) TrimForest() {
+	if cap(h.forest) > 2*maxPooledForestNodes {
+		h.forest = nil
+	}
+}
+
 func (h *H10) Initialize(params *common.EncoderParams) {
 	h.windowMask = 1<<params.Lgwin - 1
 	h.invalid = uint32(-h.windowMask)
 	// Reserve known input once across chunks. A large advertised window
 	// alone must not force a multi-gigabyte allocation.
-	nodes := min(params.Size_hint, h.windowMask+1, 4<<20)
+	nodes := min(params.Size_hint, h.windowMask+1, maxPooledForestNodes)
 	h.forest = make([]uint32, 2*nodes)
 }
 

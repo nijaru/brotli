@@ -101,8 +101,8 @@ func (p *WriterPool) Put(w *Writer) {
 	if w == nil {
 		return
 	}
+	w.release()
 	w.plan = p.plan
-	w.detach()
 	p.pool.Put(w)
 }
 

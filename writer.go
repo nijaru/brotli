@@ -99,16 +99,15 @@ func writerPlan(config WriterConfig) encoder.Plan {
 	return encoder.NewPlan(config.Quality, lgwin, config.LargeWindow)
 }
 
-// A pool may switch tiers; even the inactive state must release its destination.
-func (w *Writer) detach() {
+// Close and pool return both end ownership, including after an output error.
+func (w *Writer) release() {
 	w.dst, w.err = nil, nil
-	w.genericState.Dst, w.genericState.Err = nil, nil
+	w.genericState.ReleaseWorkspace()
 }
 
 // Reset discards buffered data and starts a new stream with the same configuration.
 func (w *Writer) Reset(dst io.Writer) {
-	w.detach()
-	w.dst = dst
+	w.dst, w.err = dst, nil
 
 	if w.plan.Lgwin == 0 {
 		w.plan = writerPlan(WriterConfig{})
@@ -184,10 +183,7 @@ func (w *Writer) Flush() error {
 func (w *Writer) Close() error {
 	// If stream is already closed, it is reported by `writeChunk`.
 	_, err := w.writeChunk(nil, operationFinish)
-	w.dst = nil
-	if err == nil && w.plan.Tier != encoder.TierQ0 {
-		w.genericState.ReleaseWorkspace()
-	}
+	w.release()
 	return err
 }
 
