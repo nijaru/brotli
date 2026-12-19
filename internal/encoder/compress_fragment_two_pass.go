@@ -28,13 +28,13 @@ func buildAndStoreHuffmanTreeFast(
 	bits []uint16,
 	storage_ix *uint,
 	storage []byte,
-) uint {
+) {
 	var i uint
 	if histogram_total == 0 {
 		WriteBits(1, 0, storage_ix, storage) /* ISLAST */
 		WriteBits(1, 1, storage_ix, storage) /* ISEMPTY */
 		*storage_ix = (*storage_ix + 7) &^ 7
-		return 0
+		return
 	}
 	for i = 0; i < 256; i++ {
 		if histogram[i] != 0 {
@@ -53,17 +53,6 @@ func buildAndStoreHuffmanTreeFast(
 		storage_ix,
 		storage,
 	)
-	{
-		var literal_ratio uint = 0
-		for i = 0; i < 256; i++ {
-			if histogram[i] != 0 {
-				literal_ratio += uint(histogram[i] * uint32(depths[i]))
-			}
-		}
-
-		/* Estimated encoding ratio, millibytes per symbol. */
-		return (literal_ratio * 125) / histogram_total
-	}
 }
 
 func hash1(p []byte, shift uint, mul uint64) uint32 {

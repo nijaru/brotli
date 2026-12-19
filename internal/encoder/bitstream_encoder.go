@@ -609,7 +609,8 @@ func BuildAndStoreHuffmanTreeFast(
 
 			i += reps
 			if value == 0 {
-				WriteBits(uint(zeroRepsDepth[reps]), zeroRepsBits[reps], storage_ix, storage)
+				run := zeroRuns[reps]
+				WriteBits(uint(run.width), uint64(run.bits), storage_ix, storage)
 			} else {
 				if previous_value != value {
 					WriteBits(uint(codeLengthDepth[value]), uint64(codeLengthBits[value]), storage_ix, storage)
@@ -622,8 +623,8 @@ func BuildAndStoreHuffmanTreeFast(
 						WriteBits(uint(codeLengthDepth[value]), uint64(codeLengthBits[value]), storage_ix, storage)
 					}
 				} else {
-					reps -= 3
-					WriteBits(uint(nonZeroRepsDepth[reps]), nonZeroRepsBits[reps], storage_ix, storage)
+					run := nonzeroRuns[reps]
+					WriteBits(uint(run.width), uint64(run.bits), storage_ix, storage)
 				}
 
 				previous_value = value
@@ -642,7 +643,7 @@ func chooseBitDepths(histogram []uint32, depth []byte, maxBits int) {
 	symbols := make(
 		[]symbolAndCount,
 		0,
-		704, /* static capacity so that it will be stack allocated */
+		common.NumLiteralSymbols,
 	)
 	var totalCount uint32 = 0
 	for i, n := range histogram {
@@ -682,7 +683,7 @@ func chooseBitDepths(histogram []uint32, depth []byte, maxBits int) {
 	// Rounding very rare symbols up to one slot at maxBits can
 	// oversubscribe a skewed histogram. Rebuild with bounded depths.
 	if codeSpaceUsed > totalCodeSpace {
-		var tree [2*common.NumLiteralSymbols+1]HuffmanTree
+		var tree [2*common.NumLiteralSymbols + 1]HuffmanTree
 		clear(depth)
 		CreateHuffmanTree(histogram, uint(len(histogram)), maxBits, tree[:], depth)
 		return
@@ -726,119 +727,6 @@ func chooseBitDepths(histogram []uint32, depth []byte, maxBits int) {
 	}
 	for j := boundaries[maxBits]; j < len(symbols); j++ {
 		depth[symbols[j].symbol] = byte(maxBits)
-	}
-}
-
-func BuildAndStoreHuffmanTreeFastBW(
-	histogram []uint32,
-	histogram_total uint,
-	max_bits uint,
-	depth []byte,
-	bits []uint16,
-	bw *BitWriter,
-) {
-	var count uint = 0
-	symbols := [4]uint{0}
-	var length uint = 0
-	var total uint = histogram_total
-	for total != 0 {
-		if histogram[length] != 0 {
-			if count < 4 {
-				symbols[count] = length
-			}
-
-			count++
-			total -= uint(histogram[length])
-		}
-
-		length++
-	}
-
-	if count <= 1 {
-		bw.WriteBits(4, 1)
-		bw.WriteBits(max_bits, uint64(symbols[0]))
-		depth[symbols[0]] = 0
-		bits[symbols[0]] = 0
-		return
-	}
-
-	chooseBitDepths(histogram[:length], depth[:length], 14)
-
-	ConvertBitDepthsToSymbols(depth, length, bits)
-	if count <= 4 {
-		var i uint
-
-		/* value of 1 indicates a simple Huffman code */
-		bw.WriteBits(2, 1)
-
-		bw.WriteBits(2, uint64(count)-1) /* NSYM - 1 */
-
-		/* Sort */
-		for i = 0; i < count; i++ {
-			var j uint
-			for j = i + 1; j < count; j++ {
-				if depth[symbols[j]] < depth[symbols[i]] {
-					var tmp uint = symbols[j]
-					symbols[j] = symbols[i]
-					symbols[i] = tmp
-				}
-			}
-		}
-
-		if count == 2 {
-			bw.WriteBits(max_bits, uint64(symbols[0]))
-			bw.WriteBits(max_bits, uint64(symbols[1]))
-		} else if count == 3 {
-			bw.WriteBits(max_bits, uint64(symbols[0]))
-			bw.WriteBits(max_bits, uint64(symbols[1]))
-			bw.WriteBits(max_bits, uint64(symbols[2]))
-		} else {
-			bw.WriteBits(max_bits, uint64(symbols[0]))
-			bw.WriteBits(max_bits, uint64(symbols[1]))
-			bw.WriteBits(max_bits, uint64(symbols[2]))
-			bw.WriteBits(max_bits, uint64(symbols[3]))
-
-			/* tree-select */
-			bw.WriteSingleBit(depth[symbols[0]] == 1)
-		}
-	} else {
-		var previous_value byte = 8
-		var i uint
-
-		/* Complex Huffman Tree */
-		StoreStaticCodeLengthCodeBW(bw)
-
-		/* Actual RLE coding. */
-		for i = 0; i < length; {
-			var value byte = depth[i]
-			var reps uint = 1
-			var k uint
-			for k = i + 1; k < length && depth[k] == value; k++ {
-				reps++
-			}
-
-			i += reps
-			if value == 0 {
-				bw.WriteBits(uint(zeroRepsDepth[reps]), zeroRepsBits[reps])
-			} else {
-				if previous_value != value {
-					bw.WriteBits(uint(codeLengthDepth[value]), uint64(codeLengthBits[value]))
-					reps--
-				}
-
-				if reps < 3 {
-					for reps != 0 {
-						reps--
-						bw.WriteBits(uint(codeLengthDepth[value]), uint64(codeLengthBits[value]))
-					}
-				} else {
-					reps -= 3
-					bw.WriteBits(uint(nonZeroRepsDepth[reps]), nonZeroRepsBits[reps])
-				}
-
-				previous_value = value
-			}
-		}
 	}
 }
 
@@ -1749,91 +1637,6 @@ func StoreMetaBlockTrivial(
 	}
 }
 
-func StoreMetaBlockFast(
-	input []byte,
-	start_pos uint,
-	length uint,
-	mask uint,
-	is_last bool,
-	params *common.EncoderParams,
-	commands []Command,
-	storage_ix *uint,
-	storage []byte,
-) {
-	var num_distance_symbols uint32 = params.Dist.Alphabet_size
-	var distance_alphabet_bits uint32 = common.Log2FloorNonZero(uint(num_distance_symbols-1)) + 1
-
-	storeCompressedMetaBlockHeader(is_last, length, storage_ix, storage)
-
-	WriteBits(13, 0, storage_ix, storage)
-
-	if len(commands) <= 128 {
-		histogram := [common.NumLiteralSymbols]uint32{0}
-		var pos uint = start_pos
-		var num_literals uint = 0
-		var lit_depth [common.NumLiteralSymbols]byte
-		var lit_bits [common.NumLiteralSymbols]uint16
-		for _, cmd := range commands {
-			var j uint
-			for j = uint(cmd.Insert_len_); j != 0; j-- {
-				histogram[input[pos&mask]]++
-				pos++
-			}
-
-			num_literals += uint(cmd.Insert_len_)
-			pos += uint(CommandCopyLen(&cmd))
-		}
-
-		BuildAndStoreHuffmanTreeFast(histogram[:], num_literals, /* max_bits = */
-			8, lit_depth[:], lit_bits[:], storage_ix, storage)
-
-		StoreStaticCommandHuffmanTree(storage_ix, storage)
-		StoreStaticDistanceHuffmanTree(storage_ix, storage)
-		storeDataWithHuffmanCodes(
-			input,
-			start_pos,
-			mask,
-			commands,
-			lit_depth[:],
-			lit_bits[:],
-			staticCommandCodeDepth[:],
-			staticCommandCodeBits[:],
-			staticDistanceCodeDepth[:],
-			staticDistanceCodeBits[:],
-			storage_ix,
-			storage,
-		)
-	} else {
-		var lit_histo common.HistogramLiteral
-		var cmd_histo common.HistogramCommand
-		var dist_histo common.HistogramDistance
-		var lit_depth [common.NumLiteralSymbols]byte
-		var lit_bits [common.NumLiteralSymbols]uint16
-		var cmd_depth [common.NumCommandSymbols]byte
-		var cmd_bits [common.NumCommandSymbols]uint16
-		var dist_depth [maxSimpleDistanceAlphabetSize]byte
-		var dist_bits [maxSimpleDistanceAlphabetSize]uint16
-		common.HistogramClearLiteral(&lit_histo)
-		common.HistogramClearCommand(&cmd_histo)
-		common.HistogramClearDistance(&dist_histo)
-		buildHistograms(input, start_pos, mask, commands, &lit_histo, &cmd_histo, &dist_histo)
-		BuildAndStoreHuffmanTreeFast(lit_histo.Data_[:], lit_histo.Total_count_, /* max_bits = */
-			8, lit_depth[:], lit_bits[:], storage_ix, storage)
-
-		BuildAndStoreHuffmanTreeFast(cmd_histo.Data_[:], cmd_histo.Total_count_, /* max_bits = */
-			10, cmd_depth[:], cmd_bits[:], storage_ix, storage)
-
-		BuildAndStoreHuffmanTreeFast(dist_histo.Data_[:], dist_histo.Total_count_, /* max_bits = */
-			uint(distance_alphabet_bits), dist_depth[:], dist_bits[:], storage_ix, storage)
-
-		storeDataWithHuffmanCodes(input, start_pos, mask, commands, lit_depth[:], lit_bits[:], cmd_depth[:], cmd_bits[:], dist_depth[:], dist_bits[:], storage_ix, storage)
-	}
-
-	if is_last {
-		JumpToByteBoundary(storage_ix, storage)
-	}
-}
-
 /*
 This is for storing uncompressed blocks (simple raw storage of
 
@@ -1873,21 +1676,5 @@ func StoreUncompressedMetaBlock(
 		WriteBits(1, 1, storage_ix, storage) /* islast */
 		WriteBits(1, 1, storage_ix, storage) /* isempty */
 		JumpToByteBoundary(storage_ix, storage)
-	}
-}
-
-// StoreMetaBlockHeaderBW stores a compressed meta-block header using a BitWriter.
-func StoreMetaBlockHeaderBW(length uint, is_uncompressed bool, bw *BitWriter) {
-	var lenbits uint64
-	var nlenbits uint
-	var nibblesbits uint64
-	bw.WriteBits(1, 0) // ISLAST = 0
-	encodeMlen(length, &lenbits, &nlenbits, &nibblesbits)
-	bw.WriteBits(2, nibblesbits)
-	bw.WriteBits(nlenbits, lenbits)
-	if is_uncompressed {
-		bw.WriteBits(1, 1) // ISUNCOMPRESSED = 1
-	} else {
-		bw.WriteBits(1, 0)
 	}
 }

@@ -2,6 +2,8 @@ package encoder
 
 import (
 	"math"
+	"math/bits"
+	"slices"
 
 	"github.com/nijaru/brotli/internal/common"
 )
@@ -134,12 +136,7 @@ func CreateHuffmanTree(
 		for i = length; i != 0; {
 			i--
 			if data[i] != 0 {
-				var count uint32 = min(data[i], count_limit)
-				if data[i] > count_limit {
-					count = data[i]
-				} else {
-					count = count_limit
-				}
+				count := max(data[i], count_limit)
 				InitHuffmanTree(&tree[n], count, -1, int16(i))
 				n++
 			}
@@ -193,17 +190,6 @@ func CreateHuffmanTree(
 	}
 }
 
-func Reverse(v []byte, start uint, end uint) {
-	end--
-	for start < end {
-		var tmp byte = v[start]
-		v[start] = v[end]
-		v[end] = tmp
-		start++
-		end--
-	}
-}
-
 func WriteHuffmanTreeRepetitions(
 	previous_value byte,
 	value byte,
@@ -248,8 +234,7 @@ func WriteHuffmanTreeRepetitions(
 			repetitions--
 		}
 
-		Reverse(tree, start, *tree_size)
-		Reverse(extra_bits_data, start, *tree_size)
+		slices.Reverse(extra_bits_data[start:*tree_size])
 	}
 }
 
@@ -288,69 +273,36 @@ func WriteHuffmanTreeRepetitionsZeros(
 			repetitions--
 		}
 
-		Reverse(tree, start, *tree_size)
-		Reverse(extra_bits_data, start, *tree_size)
+		slices.Reverse(extra_bits_data[start:*tree_size])
 	}
 }
 
 func OptimizeHuffmanCountsForRLE(length uint, counts []uint32, good_for_rle []byte) {
-	var nonzero_count uint = 0
-	var stride uint
-	var limit uint
-	var sum uint
-	var streak_limit uint = 1240
-	var i uint
-	/* Let's make the Huffman code more compatible with RLE encoding. */
-	for i = 0; i < length; i++ {
-		if counts[i] != 0 {
-			nonzero_count++
+	var stride, limit, sum, i uint
+	const streak_limit = 1240
+	var nonzeros uint
+	smallest := uint32(math.MaxUint32)
+	for _, n := range counts[:length] {
+		if n != 0 {
+			nonzeros++
+			smallest = min(smallest, n)
 		}
 	}
-
-	if nonzero_count < 16 {
+	if nonzeros < 16 {
 		return
 	}
-
-	for length != 0 && counts[length-1] == 0 {
+	for counts[length-1] == 0 {
 		length--
 	}
-
-	if length == 0 {
-		return /* All zeros. */
+	if smallest < 4 && length-nonzeros < 6 {
+		for i = 1; i < length-1; i++ {
+			if counts[i-1] != 0 && counts[i] == 0 && counts[i+1] != 0 {
+				counts[i] = 1
+			}
+		}
 	}
-
-	/* Now counts[0..length - 1] does not have trailing zeros. */
-	{
-		var nonzeros uint = 0
-		var smallest_nonzero uint32 = 1 << 30
-		for i = 0; i < length; i++ {
-			if counts[i] != 0 {
-				nonzeros++
-				if smallest_nonzero > counts[i] {
-					smallest_nonzero = counts[i]
-				}
-			}
-		}
-
-		if nonzeros < 5 {
-			/* Small histogram will model it well. */
-			return
-		}
-
-		if smallest_nonzero < 4 {
-			var zeros uint = length - nonzeros
-			if zeros < 6 {
-				for i = 1; i < length-1; i++ {
-					if counts[i-1] != 0 && counts[i] == 0 && counts[i+1] != 0 {
-						counts[i] = 1
-					}
-				}
-			}
-		}
-
-		if nonzeros < 28 {
-			return
-		}
+	if nonzeros < 28 {
+		return
 	}
 
 	/* 2) Let's mark all population counts that already can be encoded
@@ -526,28 +478,11 @@ func WriteHuffmanTree(
 	}
 }
 
-var ReverseBits_kLut = [16]uint{
-	0x00, 0x08, 0x04, 0x0C, 0x02, 0x0A, 0x06, 0x0E, 0x01, 0x09, 0x05, 0x0D, 0x03, 0x0B, 0x07, 0x0F,
-}
-
-func ReverseBits(num_bits uint, bits uint16) uint16 {
-	var retval uint = ReverseBits_kLut[bits&0x0F]
-	var i uint
-	for i = 4; i < num_bits; i += 4 {
-		retval <<= 4
-		bits = uint16(bits >> 4)
-		retval |= ReverseBits_kLut[bits&0x0F]
-	}
-
-	retval >>= ((0 - num_bits) & 0x03)
-	return uint16(retval)
-}
-
 /* 0..15 are values for bits */
 const maxHuffmanBits = 16
 
 /* Get the actual bit values for a tree of bit depths. */
-func ConvertBitDepthsToSymbols(depth []byte, len uint, bits []uint16) {
+func ConvertBitDepthsToSymbols(depth []byte, len uint, codes []uint16) {
 	bl_count := [maxHuffmanBits]uint16{0}
 	var next_code [maxHuffmanBits]uint16
 	var i uint
@@ -568,7 +503,7 @@ func ConvertBitDepthsToSymbols(depth []byte, len uint, bits []uint16) {
 
 	for i = 0; i < len; i++ {
 		if depth[i] != 0 {
-			bits[i] = ReverseBits(uint(depth[i]), next_code[depth[i]])
+			codes[i] = bits.Reverse16(next_code[depth[i]]) >> (16 - depth[i])
 			next_code[depth[i]]++
 		}
 	}

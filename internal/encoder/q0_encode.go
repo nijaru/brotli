@@ -178,52 +178,6 @@ func isMatch5(p1 []byte, p2 []byte) bool {
 	return ((binary.LittleEndian.Uint64(p1) ^ binary.LittleEndian.Uint64(p2)) & 0xFFFFFFFFFF) == 0
 }
 
-func q0BuildAndStoreHuffmanTreeFast(
-	histogram []uint32,
-	histogram_total uint,
-	max_bits uint,
-	depths []byte,
-	bits []uint16,
-	storage_ix *uint,
-	storage []byte,
-) uint {
-	var i uint
-	if histogram_total == 0 {
-		WriteBits(1, 0, storage_ix, storage) /* ISLAST */
-		WriteBits(1, 1, storage_ix, storage) /* ISEMPTY */
-		*storage_ix = (*storage_ix + 7) &^ 7
-		return 0
-	}
-	for i = 0; i < 256; i++ {
-		if histogram[i] != 0 {
-			var adjust uint32 = 1 + 2*min(histogram[i], 11)
-			histogram[i] += adjust
-			histogram_total += uint(adjust)
-		}
-	}
-
-	BuildAndStoreHuffmanTreeFast(
-		histogram,
-		histogram_total,
-		max_bits,
-		depths,
-		bits,
-		storage_ix,
-		storage,
-	)
-	{
-		var literal_ratio uint = 0
-		for i = 0; i < 256; i++ {
-			if histogram[i] != 0 {
-				literal_ratio += uint(histogram[i] * uint32(depths[i]))
-			}
-		}
-
-		/* Estimated encoding ratio, millibytes per symbol. */
-		return (literal_ratio * 125) / histogram_total
-	}
-}
-
 func (e *Encoder) buildAndStoreLiteralPrefixCode(
 	input []byte,
 	input_size uint,
@@ -260,7 +214,7 @@ func (e *Encoder) buildAndStoreLiteralPrefixCode(
 		}
 	}
 
-	q0BuildAndStoreHuffmanTreeFast(
+	buildAndStoreHuffmanTreeFast(
 		histogram[:],
 		histogram_total,
 		8,
@@ -282,53 +236,6 @@ func (e *Encoder) buildAndStoreLiteralPrefixCode(
 }
 
 func (e *Encoder) buildAndStoreCommandPrefixCode(
-	histogram []uint32,
-	depth []byte,
-	bits []uint16,
-	storage_ix *uint,
-	storage []byte,
-) {
-	var tree [129]HuffmanTree
-	var cmd_depth [common.NumCommandSymbols]byte
-	var i int
-
-	CreateHuffmanTree(histogram, 64, 15, tree[:], depth)
-	CreateHuffmanTree(histogram[64:], 64, 14, tree[:], depth[64:])
-
-	copy(cmd_depth[:], depth[:24])
-	copy(cmd_depth[24:], depth[40:48])
-	copy(cmd_depth[32:], depth[24:32])
-	copy(cmd_depth[40:], depth[48:56])
-	copy(cmd_depth[48:], depth[32:40])
-	copy(cmd_depth[56:], depth[56:64])
-
-	var cmd_bits [64]uint16
-	ConvertBitDepthsToSymbols(cmd_depth[:], 64, cmd_bits[:])
-	copy(bits, cmd_bits[:24])
-	copy(bits[24:], cmd_bits[32:40])
-	copy(bits[32:], cmd_bits[48:56])
-	copy(bits[40:], cmd_bits[24:32])
-	copy(bits[48:], cmd_bits[40:48])
-	copy(bits[56:], cmd_bits[56:64])
-	ConvertBitDepthsToSymbols(depth[64:], 64, bits[64:])
-
-	clear(cmd_depth[:64])
-	copy(cmd_depth[:], depth[:8])
-	copy(cmd_depth[64:], depth[8:16])
-	copy(cmd_depth[128:], depth[16:24])
-	copy(cmd_depth[192:], depth[24:32])
-	copy(cmd_depth[384:], depth[32:40])
-	for i = 0; i < 8; i++ {
-		cmd_depth[128+8*i] = depth[40+i]
-		cmd_depth[256+8*i] = depth[48+i]
-		cmd_depth[448+8*i] = depth[56+i]
-	}
-
-	StoreHuffmanTree(cmd_depth[:], common.NumCommandSymbols, tree[:], storage_ix, storage)
-	StoreHuffmanTree(depth[64:], 64, tree[:], storage_ix, storage)
-}
-
-func (e *Encoder) buildAndStoreCommandPrefixCodeToBuffer(
 	histogram []uint32,
 	depth []byte,
 	bits []uint16,
@@ -800,7 +707,7 @@ next_block:
 		cmd_code[0] = 0
 		*cmd_code_numbits = 0
 		var startBits uint = 0
-		e.buildAndStoreCommandPrefixCodeToBuffer(
+		e.buildAndStoreCommandPrefixCode(
 			cmd_histo[:],
 			cmd_depth,
 			cmd_bits,
