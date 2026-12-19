@@ -26,6 +26,25 @@ Each round shuffles the implementation/quality pairs for one file. Each pair get
 
 Group by input SHA-256 and engine. Compare median throughput across rounds at similar compressed sizes, not just at the same quality number. A point is dominated if another produces no more bytes in no more time and improves at least one of those measures.
 
+## Go benchmarks
+
+Run these from the repository root. The upstream comparison dependency is pinned in [go.mod](../go.mod).
+
+```sh
+# Reused writers: compare time and allocations at similar compressed-B/op.
+go test -run '^$' -bench '^BenchmarkFrontier$/text/./^Q[5-9]$' -benchmem .
+
+# Both readers and the block API decode the same Q6 streams.
+go test -run '^$' -bench '^BenchmarkDecodeFrontier$/./^Q6$' -benchmem .
+
+# Block decoding with fresh and exact-capacity destinations.
+go test -run '^$' -bench '^BenchmarkDecodeDestination$' -benchmem .
+```
+
+The frontier benchmarks cover `text`, `logs`, `records`, `random`, `runs`, and
+`large` (mixed text and logs). Decoder quality labels identify the encoder setting,
+not a decoder option.
+
 ## Measured snapshot
 
 [Full Q0–Q11 tables](snapshot.md) compare `33172e7` with the pre-redesign baseline `a751361`, upstream Go v1.2.7, Google C 1.2.1 and Rust `brotli` 9.1.6. Both hosts used Go 1.27.5 and rustc 1.100.1:
