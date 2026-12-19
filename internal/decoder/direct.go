@@ -101,7 +101,6 @@ func processCommandsFast(s *Reader) (int, bool) {
 	rem := s.br.Input[s.br.BytePos:s.br.InputLen]
 	blockLen0 := s.blockLength[0]
 	blockLen1 := s.blockLength[1]
-	blockLen2 := s.blockLength[2]
 	cmdBlocks := s.numBlockTypes[1] > 1
 	distanceCode := s.distanceCode
 	distanceContext := s.distanceContext
@@ -118,14 +117,14 @@ func processCommandsFast(s *Reader) (int, bool) {
 	}
 CommandBegin:
 	if len(rem) < 28 {
-		saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+		saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 			distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 		s.state = stateCommandBegin
 		s.loopCounter = 0
 		return 0, false
 	}
 	if cmdBlocks && blockLen1 == 0 {
-		saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+		saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 			distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 		result := s.switchBlock(0, 1)
 		if result != decoderSuccess {
@@ -285,7 +284,7 @@ CommandInner:
 			i -= pos - start
 			blockLen0 -= uint32(pos - start)
 			if pos == rSize {
-				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 				s.state = stateCommandInnerWrite
 				s.loopCounter = i
@@ -294,14 +293,14 @@ CommandInner:
 		}
 		for i > 0 {
 			if len(rem) < 28 {
-				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 				s.state = stateCommandInner
 				s.loopCounter = i
 				return 0, false
 			}
 			if blockLen0 == 0 {
-				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 				result := s.switchBlock(0, 0)
 				if result != decoderSuccess {
@@ -357,7 +356,7 @@ CommandInner:
 			i--
 			pos++
 			if pos == rSize {
-				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 				s.state = stateCommandInnerWrite
 				s.loopCounter = i
@@ -366,7 +365,7 @@ CommandInner:
 		}
 	}
 	if remaining <= 0 {
-		saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+		saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 			distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 		s.state = stateMetablockDone
 		s.loopCounter = i
@@ -382,8 +381,8 @@ PostLiterals:
 		distRbIdx--
 		distanceCode = distRb[distRbIdx&3]
 	} else {
-		if blockLen2 == 0 {
-			saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+		if s.blockLength[2] == 0 {
+			saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 			result := s.switchBlock(0, 2)
 			if result != decoderSuccess {
@@ -396,7 +395,6 @@ PostLiterals:
 				val = s.br.Val >> (s.br.BitPos & 63)
 			}
 			rem = s.br.Input[s.br.BytePos:s.br.InputLen]
-			blockLen2 = s.blockLength[2]
 		}
 		if avail <= 32 {
 			next := uint64(binary.LittleEndian.Uint32(rem))
@@ -409,7 +407,6 @@ PostLiterals:
 			e := &table[bits&huffmanTableMask]
 			if e.kind != 0 {
 				depth := uint32(e.depth)
-				blockLen2--
 				if e.kind == 1 {
 					distanceCode, distRbIdx, distanceContext = resolveDirectShortDistance(int(e.value), distRbIdx, &distRb)
 					val >>= depth
@@ -429,7 +426,6 @@ PostLiterals:
 		{
 			treeIndex := s.distHtreeByContext[distanceContext&3]
 			symbol, depth := lookupSymbol(bits, s.distanceHGroup.HTrees[treeIndex])
-			blockLen2--
 			val >>= uint32(depth)
 			avail -= uint32(depth)
 			if symbol < common.NumDistanceShortCodes {
@@ -450,6 +446,7 @@ PostLiterals:
 			}
 		}
 	DistanceDecoded:
+		s.blockLength[2]--
 	}
 	if maxDistance != s.maxBackwardDistance {
 		if pos < s.maxBackwardDistance {
@@ -461,7 +458,7 @@ PostLiterals:
 	i = s.copyLength
 	if distanceCode > maxDistance {
 		if distanceCode > common.MaxAllowedDistance {
-			saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+			saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 			return decoderErrorFormatDistance, true
 		}
@@ -477,7 +474,7 @@ PostLiterals:
 			distRbIdx += distanceContext
 			offset += wordIdx * i
 			if words.Data == nil {
-				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 				return decoderErrorDictionaryNotSet, true
 			}
@@ -492,26 +489,26 @@ PostLiterals:
 				pos += wordLen
 				remaining -= wordLen
 				if pos >= rSize {
-					saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+					saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 						distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 					s.state = stateCommandPostWrite1
 					s.loopCounter = i
 					return decoderSuccess, true
 				}
 			} else {
-				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 				return decoderErrorFormatTransform, true
 			}
 		} else {
-			saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+			saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 			return decoderErrorFormatDictionary, true
 		}
 	} else {
 		distance := distanceCode
 		if distance <= 0 {
-			saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+			saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 			return decoderErrorFormatDistance, true
 		}
@@ -524,7 +521,7 @@ PostLiterals:
 			pos += n
 			i -= n
 			if pos == rSize && n != 0 {
-				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 				s.state = stateCommandPostWrite2
 				s.loopCounter = i
@@ -543,7 +540,7 @@ PostLiterals:
 		}
 	}
 	if remaining <= 0 {
-		saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, blockLen2,
+		saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 			distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
 		s.state = stateMetablockDone
 		s.loopCounter = i
