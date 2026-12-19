@@ -1,17 +1,17 @@
 # brotli
 
 Pure Go [Brotli](https://www.rfc-editor.org/rfc/rfc7932) compression and
-decompression for byte slices and streams. Forked from
+decompression for byte slices and streams. Derived from
 [`andybalholm/brotli`](https://github.com/andybalholm/brotli).
 
 [API reference](https://pkg.go.dev/github.com/nijaru/brotli) · [Examples](example_test.go) · [Benchmarks](bench/README.md)
 
 ## Installation
 
-Requires Go 1.24 or later. This fork has no tagged releases.
+Requires Go 1.24 or later.
 
 ```sh
-go get github.com/nijaru/brotli@master
+go get github.com/nijaru/brotli@latest
 ```
 
 ## Quick start
@@ -104,4 +104,5 @@ See the [benchmark guide](bench/README.md) for reproduction commands and
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The Go-derived examples in [example_test.go](example_test.go)
+are covered by the [Go BSD license](LICENSE.go-examples).
