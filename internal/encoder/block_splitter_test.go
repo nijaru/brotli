@@ -111,3 +111,19 @@ func BenchmarkMixedBlockSplit(b *testing.B) {
 		SplitBlock(cmds, data, 0, uint(len(data)-1), &common.EncoderParams{Quality: 11}, mb)
 	}
 }
+
+func TestSplitModelCostsUseFractionalLogTotals(t *testing.T) {
+	const k, alphabet = 2, 8
+	counts := make([]uint32, k*alphabet)
+	totals := []uint{1000, 3000}
+	counts[0*alphabet+1] = 1000
+	counts[1*alphabet+2] = 3000
+	costs := make([]float64, k*alphabet)
+	fillSplitModelCosts(costs, counts, totals, k, alphabet)
+	if got, want := costs[1*k+0], common.FastLog2(1000)-bitCost(1000); got != want {
+		t.Fatalf("present cost %v, want %v", got, want)
+	}
+	if got, want := costs[1*k+1], common.FastLog2(3000)-bitCost(0); got != want {
+		t.Fatalf("missing cost %v, want %v", got, want)
+	}
+}

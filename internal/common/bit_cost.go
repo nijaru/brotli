@@ -3,8 +3,6 @@ package common
 // Copyright 2013 Google Inc. All Rights Reserved.
 // Distributed under the MIT license. See LICENSE.
 
-import "math/bits"
-
 // Histogram comparisons repeatedly price the same small counts.
 var countBits = func() [2048]float64 {
 	var table [2048]float64
@@ -62,50 +60,87 @@ func PopulationCost(counts []uint32, total uint) float64 {
 	return MergedPopulationCost(counts, emptyCounts[:], total)
 }
 
-// MergedPopulationCost estimates a Huffman tree and its payload directly
-// from two populations. The clustering search only materializes accepted
-// merges. The first slice determines the alphabet size.
+const (
+	oneSymbolHistogramCost   = 12.0
+	twoSymbolHistogramCost   = 20.0
+	threeSymbolHistogramCost = 28.0
+	fourSymbolHistogramCost  = 37.0
+)
+
+// MergedPopulationCost estimates the Huffman tree and payload cost of the
+// combined population without materializing it.
 func MergedPopulationCost(a, b []uint32, total uint) float64 {
-	width := bits.Len(uint(len(a) - 1))
 	if total == 0 {
-		return float64(4 + width)
+		return oneSymbolHistogramCost
 	}
 	b = b[:len(a)]
-	var largest, second uint32
-	var live, zeroBits, next int
-	var entropy float64
+	var values [4]uint32
+	live := 0
 	for i, x := range a {
 		n := x + b[i]
 		if n == 0 {
 			continue
 		}
+		if live < 4 {
+			values[live] = n
+		}
 		live++
-		if live <= 4 {
-			second = max(second, min(largest, n))
-			largest = max(largest, n)
+		if live > 4 {
+			break
 		}
-		entropy -= xlogx(uint(n))
-		// Code 17 encodes zero runs in base eight. Trailing zeros are omitted.
-		if gap := i - next; gap > 0 {
-			zeroBits += min(2*gap, 5*((bits.Len(uint(gap))+2)/3))
-		}
-		next = i + 1
 	}
-	// Simple trees store literal symbol IDs and have only two possible
-	// four-symbol shapes: 2/2/2/2 or 1/2/3/3.
-	header := float64(4 + width*live)
-	sum := float64(total)
 	switch live {
 	case 1:
-		return header
+		return oneSymbolHistogramCost
 	case 2:
-		return header + sum
+		return twoSymbolHistogramCost + float64(total)
 	case 3:
-		return header + 2*sum - float64(largest)
+		return threeSymbolHistogramCost + 2*float64(total) - float64(max(values[0], values[1], values[2]))
 	case 4:
-		return header + 1 + min(2*sum, 3*sum-2*float64(largest)-float64(second))
+		for i := 0; i < 4; i++ {
+			for j := i + 1; j < 4; j++ {
+				if values[j] > values[i] {
+					values[i], values[j] = values[j], values[i]
+				}
+			}
+		}
+		h23 := values[2] + values[3]
+		return fourSymbolHistogramCost + 3*float64(h23) + 2*float64(values[0]+values[1]) - float64(max(h23, values[0]))
 	}
-	// Approximate the code-length tree with a fixed setup cost and
-	// 2.5 bits per nonzero depth, plus the zero runs measured above.
-	return xlogx(total) + entropy + float64(32+zeroBits) + 2.5*float64(live)
+	maxDepth := uint(1)
+	var depthHisto [CodeLengthCodes]uint32
+	log2Total := FastLog2(total)
+	bits := 0.0
+	var zeroRun uint32
+	for i, x := range a {
+		n := x + b[i]
+		if n == 0 {
+			zeroRun++
+			continue
+		}
+		if zeroRun != 0 {
+			if zeroRun < 3 {
+				depthHisto[0] += zeroRun
+			} else {
+				for reps := zeroRun - 2; reps > 0; reps >>= 3 {
+					depthHisto[RepeatZeroCodeLength]++
+					bits += 3
+				}
+			}
+			zeroRun = 0
+		}
+		log2p := log2Total - FastLog2(uint(n))
+		bits += float64(n) * log2p
+		depth := uint(log2p + 0.5)
+		if depth > 15 {
+			depth = 15
+		}
+		if depth > maxDepth {
+			maxDepth = depth
+		}
+		depthHisto[depth]++
+	}
+	bits += float64(18 + 2*maxDepth)
+	bits += BitsEntropy(depthHisto[:])
+	return bits
 }

@@ -6,22 +6,24 @@ import (
 )
 
 func TestSimpleTreeCosts(t *testing.T) {
-	for _, tc := range []struct {
-		bins []uint32
-		bits float64
-	}{
-		{nil, 12}, {[]uint32{63}, 12}, {[]uint32{1, 4}, 20 + 5},
-		{[]uint32{2, 9, 1}, 28 + 15}, {[]uint32{4, 4, 4, 4}, 37 + 32},
-		{[]uint32{1, 3, 1, 8}, 37 + 20},
-	} {
-		var a [256]uint32
-		copy(a[:], tc.bins)
-		var total uint
-		for _, n := range a {
-			total += uint(n)
-		}
-		if got := PopulationCost(a[:], total); got != tc.bits {
-			t.Fatalf("%v: cost %v, want %v", tc.bins, got, tc.bits)
+	for _, width := range []int{NumLiteralSymbols, NumCommandSymbols, NumDistanceSymbols} {
+		for _, tc := range []struct {
+			bins []uint32
+			bits float64
+		}{
+			{nil, 12}, {[]uint32{63}, 12}, {[]uint32{1, 4}, 20 + 5},
+			{[]uint32{2, 9, 1}, 28 + 15}, {[]uint32{4, 4, 4, 4}, 37 + 32},
+			{[]uint32{1, 3, 1, 8}, 37 + 20},
+		} {
+			a := make([]uint32, width)
+			copy(a, tc.bins)
+			var total uint
+			for _, n := range a {
+				total += uint(n)
+			}
+			if got := PopulationCost(a, total); got != tc.bits {
+				t.Fatalf("width %d %v: cost %v, want %v", width, tc.bins, got, tc.bits)
+			}
 		}
 	}
 }

@@ -119,13 +119,7 @@ func splitSymbols[T byte | uint16, H any](w *splitWorkspace, data []T, iteration
 	costs := scratch(&w.costs, len(counts))
 	blocks := 1
 	for pass := range iterations {
-		// Transpose once so the inner path search reads contiguous costs.
-		for j := range k {
-			base := float64(common.Log2FloorNonZero(totals[j]))
-			for symbol, count := range counts[j*m.alphabet:][:m.alphabet] {
-				costs[symbol*k+j] = base - bitCost(uint(count))
-			}
-		}
+		fillSplitModelCosts(costs, counts, totals[:k], k, m.alphabet)
 		blocks = findSplitPath(data, ids, k, costs, m.switchCost, scratch(&w.starts, n))
 		if blocks == 1 || pass+1 == iterations {
 			break
@@ -157,6 +151,18 @@ func splitSymbols[T byte | uint16, H any](w *splitWorkspace, data []T, iteration
 		previous, ids = ids, previous
 	}
 	clusterSplit(w, data, ids, blocks, out, m, hist)
+}
+
+// fillSplitModelCosts transposes the model costs so the path search reads
+// contiguous rows. Fractions matter here: segment sizes differ, and a floor
+// log2 would bias the split toward larger models.
+func fillSplitModelCosts(costs []float64, counts []uint32, totals []uint, k, alphabet int) {
+	for j := range k {
+		base := common.FastLog2(totals[j])
+		for symbol, count := range counts[j*alphabet:][:alphabet] {
+			costs[symbol*k+j] = base - bitCost(uint(count))
+		}
+	}
 }
 
 func findSplitPath[T byte | uint16](data []T, ids []byte, k int, costs []float64, penalty float64, starts []uint32) int {
