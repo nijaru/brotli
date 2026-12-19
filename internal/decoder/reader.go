@@ -68,6 +68,23 @@ var blockTypeTreesPool sync.Pool
 var literalCodesPool sync.Pool
 var commandCodesPool sync.Pool
 var distanceCodesPool sync.Pool
+var headerScratchPool sync.Pool
+
+func acquireHeaderScratch() *headerScratch {
+	if v := headerScratchPool.Get(); v != nil {
+		return v.(*headerScratch)
+	}
+	return &headerScratch{}
+}
+
+func releaseHeaderScratch(s *Reader) {
+	if s.headerScratch != nil {
+		s.symbolLists = common.SymbolList{}
+		*s.headerScratch = headerScratch{}
+		headerScratchPool.Put(s.headerScratch)
+		s.headerScratch = nil
+	}
+}
 
 func acquireFastDist(needed int) *fastDistBuf {
 	if v := fastDistPool.Get(); v != nil {
@@ -126,6 +143,7 @@ func releaseStreamWorkspace(s *Reader) {
 	releaseHuffmanGroup(&s.literalHGroup, &literalCodesPool)
 	releaseHuffmanGroup(&s.insertCopyHGroup, &commandCodesPool)
 	releaseHuffmanGroup(&s.distanceHGroup, &distanceCodesPool)
+	releaseHeaderScratch(s)
 }
 
 func releaseHuffmanGroup(group *huffmanGroup, pool *sync.Pool) {
@@ -183,6 +201,7 @@ func (r *Reader) ResetBytes(src []byte) {
 // boundaries and pool reuse must reset the same state machine fields.
 func (r *Reader) reset(src io.Reader, in []byte) {
 	r.src, r.in = src, in
+	releaseHeaderScratch(r)
 	r.memberState = memberState{}
 	r.memberStateTail = memberStateTail{}
 	decoderStateInit(r)

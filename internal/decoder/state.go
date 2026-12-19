@@ -151,46 +151,52 @@ type memberState struct {
 	htreeCommand        []common.HuffmanCode
 }
 
+// headerScratch holds cold header-decoding arrays outside the hot Reader body.
+// It is pooled separately so fresh readers allocate less and Reset clears less.
+type headerScratch struct {
+	table                 [32]common.HuffmanCode
+	symbolsListsArray     [common.HuffmanMaxCodeLength + 1 + common.NumCommandSymbols]uint16
+	nextSymbol            [32]int
+	codeLengthCodeLengths [common.CodeLengthCodes]byte
+	codeLengthHisto       [16]uint16
+	contextMapTable       [common.HuffmanMaxSize272]common.HuffmanCode
+}
+
 // memberStateTail holds the remaining per-member state after the command cache.
 type memberStateTail struct {
-	contextLookup             []byte
-	contextMapSlice           []byte
-	distHtreeByContext        [4]byte
-	trivialLiteralContext     int
-	distanceContext           int
-	metaBlockRemainingLen     int
-	blockLengthIndex          uint32
-	blockLength               [3]uint32
-	numBlockTypes             [3]uint32
-	blockTypeRb               [6]uint32
-	distancePostfixBits       uint32
-	numDirectDistanceCodes    uint32
-	distancePostfixMask       int
-	numDistHtrees             uint32
-	literalHtree              []common.HuffmanCode
-	literalContextTables      [64][]common.HuffmanCode
-	distHtreeIndex            byte
-	repeatCodeLen             uint32
-	prevCodeLen               uint32
-	copyLength                int
-	distanceCode              int
-	rbRoundtrips              uint
-	partialPosOut             uint
-	symbol                    uint32
-	repeat                    uint32
-	space                     uint32
-	table                     [32]common.HuffmanCode
+	contextLookup          []byte
+	contextMapSlice        []byte
+	distHtreeByContext     [4]byte
+	trivialLiteralContext  int
+	distanceContext        int
+	metaBlockRemainingLen  int
+	blockLengthIndex       uint32
+	blockLength            [3]uint32
+	numBlockTypes          [3]uint32
+	blockTypeRb            [6]uint32
+	distancePostfixBits    uint32
+	numDirectDistanceCodes uint32
+	distancePostfixMask    int
+	numDistHtrees          uint32
+	literalHtree           []common.HuffmanCode
+	literalContextTables   [64][]common.HuffmanCode
+	distHtreeIndex         byte
+	repeatCodeLen          uint32
+	prevCodeLen            uint32
+	copyLength             int
+	distanceCode           int
+	rbRoundtrips           uint
+	partialPosOut          uint
+	symbol                 uint32
+	repeat                 uint32
+	space                  uint32
+	*headerScratch
 	symbolLists               common.SymbolList
-	symbolsListsArray         [common.HuffmanMaxCodeLength + 1 + common.NumCommandSymbols]uint16
-	nextSymbol                [32]int
-	codeLengthCodeLengths     [common.CodeLengthCodes]byte
-	codeLengthHisto           [16]uint16
 	htreeIndex                int
 	next                      []common.HuffmanCode
 	contextIndex              uint32
 	maxRunLengthPrefix        uint32
 	code                      uint32
-	contextMapTable           [common.HuffmanMaxSize272]common.HuffmanCode
 	substateMetablockHeader   int
 	substateTreeGroup         int
 	substateContextMap        int
@@ -266,6 +272,7 @@ func decoderStateInit(s *Reader) bool {
 	s.distRb[3] = 4
 	s.distRbIdx = 0
 
+	s.headerScratch = acquireHeaderScratch()
 	s.symbolLists.Storage = s.symbolsListsArray[:]
 	s.symbolLists.Offset = common.HuffmanMaxCodeLength + 1
 
