@@ -53,6 +53,29 @@ func TestIndexLayout(t *testing.T) {
 	}
 }
 
+func TestPhraseReuseAcrossSizes(t *testing.T) {
+	data := adaptiveSample(false, 64<<10)
+	for _, bits := range []int{4, 5} { // Q5 and Q6
+		p := common.EncoderParams{Hasher: common.HasherParams{Type_: PhraseIndex, Block_bits: bits}}
+		var h Handle
+		// A full non-final block selects wide keys and 32-bit positions.
+		HasherSetup(&h, &p, data, 0, uint(len(data)), false)
+		wide := h
+		for _, size := range []uint{256, 1024, 8192, 65536} {
+			HasherReset(h)
+			final := size < 65536
+			HasherSetup(&h, &p, data[:size], 0, size, final)
+			want := uint8(layoutWide)
+			if final {
+				want = layoutDefault
+			}
+			if h != wide || h.Common().layout != want {
+				t.Fatalf("block bits %d, size %d: reuse=%t layout=%d, want reuse with layout %d", bits, size, h == wide, h.Common().layout, want)
+			}
+		}
+	}
+}
+
 func TestAdaptiveLayoutReuse(t *testing.T) {
 	const size = 96 << 10
 	fast := adaptiveSample(true, size)

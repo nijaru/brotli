@@ -208,7 +208,10 @@ func HasherSetup(
 		}
 	}
 	h := *handle
-	if h == nil || h.Common().params != params.Hasher || (h.Common().compact && !bounded) || h.Common().layout != layout {
+	// Default and wide layouts differ only in key count, which Prepare
+	// adjusts in place. Only the fast layout changes the row type.
+	if h == nil || h.Common().params != params.Hasher || (h.Common().compact && !bounded) ||
+		(h.Common().layout == layoutFast) != (layout == layoutFast) {
 		p := params.Hasher
 		if layout == layoutFast {
 			// More keys and shorter rows trade a small amount of density on
@@ -222,7 +225,6 @@ func HasherSetup(
 			h = newHasher(p)
 		}
 		h.Common().params = params.Hasher
-		h.Common().layout = layout
 		h.Initialize(params)
 		*handle = h
 	}
@@ -230,6 +232,7 @@ func HasherSetup(
 	if c.Is_prepared_ {
 		return
 	}
+	c.layout = layout
 	h.Prepare(oneShot, input_size, data)
 	if position == 0 {
 		c.dict_num_lookups, c.dict_num_matches = 0, 0
