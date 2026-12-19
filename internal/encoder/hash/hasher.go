@@ -191,7 +191,7 @@ func HasherSetup(
 	adaptive := false
 	switch params.Hasher.Type_ {
 	case PhraseIndex:
-		adaptive = params.Hasher.Block_bits >= 3 && params.Hasher.Block_bits <= 4
+		adaptive = params.Hasher.Block_bits >= 3 && params.Hasher.Block_bits <= 5
 	case DualIndex:
 		adaptive = params.Hasher.Block_bits >= 3 && params.Hasher.Block_bits <= 5
 	}
@@ -261,6 +261,8 @@ func newIndex[P position](p common.HasherParams) Handle {
 			return &phraseIndex[P, [8]P]{}
 		case 4:
 			return &phraseIndex[P, [16]P]{}
+		case 5:
+			return &phraseIndex[P, [32]P]{}
 		default:
 			panic("invalid phrase index depth")
 		}

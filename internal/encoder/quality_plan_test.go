@@ -59,3 +59,22 @@ func TestZopfliParams(t *testing.T) {
 		}
 	}
 }
+
+func TestPhraseIndexDepth(t *testing.T) {
+	for _, tc := range []struct {
+		quality int
+		size    uint
+		typ     int
+		want    int
+	}{
+		{5, 1 << 16, 8, 4},
+		{6, 1 << 16, 8, 5},
+		{5, 1 << 20, 6, 4},
+		{6, 1 << 20, 6, 5},
+	} {
+		h := NewPlan(tc.quality, 22, false).hasher(tc.size)
+		if h.Type_ != tc.typ || h.Block_bits != tc.want {
+			t.Errorf("Q%d size %d: got H%d bits %d, want H%d bits %d", tc.quality, tc.size, h.Type_, h.Block_bits, tc.typ, tc.want)
+		}
+	}
+}

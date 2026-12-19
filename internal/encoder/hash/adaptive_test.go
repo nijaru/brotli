@@ -159,3 +159,26 @@ func TestAdaptiveQ5Layout(t *testing.T) {
 		t.Fatalf("unexpected Q5 default layout %T", h)
 	}
 }
+
+func TestAdaptiveQ6Layout(t *testing.T) {
+	const size = 96 << 10
+	fast := adaptiveSample(true, size)
+	normal := adaptiveSample(false, size)
+	p := common.EncoderParams{Hasher: common.HasherParams{Type_: PhraseIndex, Block_bits: 5, Num_last_distances_to_check: 4}}
+	var h Handle
+	HasherSetup(&h, &p, fast, 0, size, true)
+	if h.Common().layout != layoutFast {
+		t.Fatal("high-entropy Q6 input did not select fast layout")
+	}
+	if _, ok := h.(*phraseIndex[uint32, [16]uint32]); !ok {
+		t.Fatalf("unexpected Q6 fast layout %T", h)
+	}
+	HasherReset(h)
+	HasherSetup(&h, &p, normal, 0, size, true)
+	if h.Common().layout != layoutWide {
+		t.Fatal("normal Q6 input did not select wide layout")
+	}
+	if _, ok := h.(*phraseIndex[uint32, [32]uint32]); !ok {
+		t.Fatalf("unexpected Q6 wide layout %T", h)
+	}
+}

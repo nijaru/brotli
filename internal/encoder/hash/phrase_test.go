@@ -84,3 +84,26 @@ func TestPhraseIndexReuse(t *testing.T) {
 		}
 	}
 }
+
+func TestPhraseIndexDeepRow(t *testing.T) {
+	var h phraseIndex[uint32, [32]uint32]
+	data := make([]byte, 8192+8)
+	h.Prepare(true, 8192, data)
+	const mask = 8191
+	const oldest = "abcde-oldest-example"
+	copy(data, oldest)
+	h.StoreRange(data, mask, 0, 1)
+	for i := 1; i <= 31; i++ {
+		pos := uint(64 * i)
+		copy(data[pos:], "abcde-")
+		data[pos+6] = byte(i)
+		h.StoreRange(data, mask, pos, pos+1)
+	}
+	const pos = 3000
+	copy(data[pos:], oldest)
+	var got SearchResult
+	h.FindLongestMatch(nil, data, mask, []int{0, 0, 0, 0}, pos, uint(len(oldest)), pos, 0, pos, &got)
+	if got.Distance != pos || got.Len != uint(len(oldest)) {
+		t.Fatalf("deep row lost oldest continuation: %+v", got)
+	}
+}
