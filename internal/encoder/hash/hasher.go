@@ -193,7 +193,7 @@ func HasherSetup(
 	case PhraseIndex:
 		adaptive = params.Hasher.Block_bits >= 3 && params.Hasher.Block_bits <= 5
 	case DualIndex:
-		adaptive = params.Hasher.Block_bits >= 3 && params.Hasher.Block_bits <= 5
+		adaptive = params.Hasher.Block_bits >= 3 && params.Hasher.Block_bits <= 6
 	}
 	layout := uint8(layoutDefault)
 	if adaptive && !bounded {
@@ -276,6 +276,8 @@ func newIndex[P position](p common.HasherParams) Handle {
 			return &dualIndex[P, [16]P, [16]P]{}
 		case 5:
 			return &dualIndex[P, [16]P, [32]P]{}
+		case 6:
+			return &dualIndex[P, [32]P, [64]P]{}
 		default:
 			panic("invalid dual index depth")
 		}

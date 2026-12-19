@@ -109,15 +109,12 @@ func (p Plan) hasher(size uint) common.HasherParams {
 	case q >= 7 && !wide && win > 16:
 		h.Type_ = dualIndexType
 		h.Bucket_bits = 15
-		// Budget 8, 16 or 32 long-context probes. Larger histories
-		// get one additional doubling up to the same 32-probe cap.
-		h.Block_bits = q - 4
+		// Budget 16, 32 or 64 long-context probes, with matching
+		// short-prefix rows of 16, 16 or 32 slots.
+		h.Block_bits = q - 3
 		h.Num_last_distances_to_check = 10
 		if q == 9 {
 			h.Num_last_distances_to_check = 16
-		}
-		if long && q < 9 {
-			h.Block_bits++
 		}
 	case win <= 16:
 		switch {

@@ -47,3 +47,29 @@ func TestDualIndexTinyStitches(t *testing.T) {
 		t.Fatal("stale indexes after reset")
 	}
 }
+
+func TestDualIndexDeepRow(t *testing.T) {
+	var h dualIndex[uint32, [32]uint32, [64]uint32]
+	h.params = common.HasherParams{Bucket_bits: 15, Block_bits: 6, Num_last_distances_to_check: 16}
+	data := make([]byte, 8192+8)
+	h.Initialize(nil)
+	h.Prepare(true, 8192, data)
+	const mask = 8191
+	const oldest = "abcdefgh-oldest-tail"
+	copy(data, oldest)
+	h.StoreRange(data, mask, 0, 1)
+	for i := 1; i <= 63; i++ {
+		pos := uint(64 * i)
+		copy(data[pos:], "abcdefgh")
+		data[pos+8] = byte(i)
+		h.StoreRange(data, mask, pos, pos+1)
+	}
+	const pos = 5000
+	copy(data[pos:], oldest)
+	var cache [common.NumDistanceShortCodes]int
+	var match SearchResult
+	h.FindLongestMatch(nil, data, mask, cache[:], pos, uint(len(oldest)), pos, 0, pos, &match)
+	if match.Distance != pos || match.Len != uint(len(oldest)) {
+		t.Fatalf("deep row lost oldest context: %+v", match)
+	}
+}

@@ -24,7 +24,7 @@ type position interface{ uint16 | uint32 }
 // A row is a power-of-two circular queue. Separate counters keep resets
 // proportional to the number of keys rather than to the search depth.
 type positionRow[P position] interface {
-	[4]P | [8]P | [16]P | [32]P
+	[4]P | [8]P | [16]P | [32]P | [64]P
 }
 type positionRows[P position, R positionRow[P]] struct {
 	positions []R
@@ -86,26 +86,31 @@ func (h *dualIndex[P, N, F]) keys(data []byte) (uint32, uint32) {
 // eight-byte context: a later copy can start inside this run.
 func (h *dualIndex[P, N, F]) ScanLiterals(data []byte, mask, pos, end, window uint) uint {
 	nearShift, farShift := 32-h.bits, 63-h.bits
+	nearRows := h.near.positions
+	nearCounts := h.near.counts
+	nearMask := uint32(len(nearRows[0]) - 1)
+	farRows := h.far.positions
+	farCounts := h.far.counts
+	farMask := uint32(len(farRows[0]) - 1)
 	for ; pos < end; pos++ {
-		cur := data[pos&mask:]
-		word := binary.LittleEndian.Uint64(cur)
+		word := binary.LittleEndian.Uint64(data[pos&mask:])
 		prefix := uint32(word)
 		a := prefix * KHashMul32 >> nearShift
 		b := uint32(word * kHashMul64Long >> farShift)
-		count := h.near.counts[a]
-		row := &h.near.positions[a]
+		count := nearCounts[a]
+		row := &nearRows[a]
 		if count != 0 {
-			prev := uint((*row)[(count-1)&uint32(len(*row)-1)])
+			prev := uint((*row)[(count-1)&nearMask])
 			if pos-prev <= window && binary.LittleEndian.Uint32(data[prev&mask:]) == prefix {
 				break
 			}
 		}
-		(*row)[count&uint32(len(*row)-1)] = P(pos)
-		h.near.counts[a] = count + 1
-		fcount := h.far.counts[b]
-		frow := &h.far.positions[b]
-		(*frow)[fcount&uint32(len(*frow)-1)] = P(pos)
-		h.far.counts[b] = fcount + 1
+		(*row)[count&nearMask] = P(pos)
+		nearCounts[a] = count + 1
+		fcount := farCounts[b]
+		frow := &farRows[b]
+		(*frow)[fcount&farMask] = P(pos)
+		farCounts[b] = fcount + 1
 	}
 	return pos
 }
@@ -119,18 +124,40 @@ func (h *dualIndex[P, N, F]) Store(data []byte, mask, pos uint) {
 
 func (h *dualIndex[P, N, F]) StoreRange(data []byte, mask, start, end uint) {
 	nearShift, farShift := 32-h.bits, 63-h.bits
-	for i := start; i < end; i++ {
+	nearRows := h.near.positions
+	nearCounts := h.near.counts
+	nearMask := uint32(len(nearRows[0]) - 1)
+	farRows := h.far.positions
+	farCounts := h.far.counts
+	farMask := uint32(len(farRows[0]) - 1)
+	insert := func(a, b uint32, pos uint) {
+		ncount := nearCounts[a]
+		nrow := &nearRows[a]
+		(*nrow)[ncount&nearMask] = P(pos)
+		nearCounts[a] = ncount + 1
+		fcount := farCounts[b]
+		frow := &farRows[b]
+		(*frow)[fcount&farMask] = P(pos)
+		farCounts[b] = fcount + 1
+	}
+	i := start
+	for ; i+4 <= end; i += 4 {
+		w0 := binary.LittleEndian.Uint64(data[i&mask:])
+		w1 := binary.LittleEndian.Uint64(data[(i+1)&mask:])
+		w2 := binary.LittleEndian.Uint64(data[(i+2)&mask:])
+		w3 := binary.LittleEndian.Uint64(data[(i+3)&mask:])
+		a0, b0 := uint32(w0)*KHashMul32>>nearShift, uint32(w0*kHashMul64Long>>farShift)
+		a1, b1 := uint32(w1)*KHashMul32>>nearShift, uint32(w1*kHashMul64Long>>farShift)
+		a2, b2 := uint32(w2)*KHashMul32>>nearShift, uint32(w2*kHashMul64Long>>farShift)
+		a3, b3 := uint32(w3)*KHashMul32>>nearShift, uint32(w3*kHashMul64Long>>farShift)
+		insert(a0, b0, i)
+		insert(a1, b1, i+1)
+		insert(a2, b2, i+2)
+		insert(a3, b3, i+3)
+	}
+	for ; i < end; i++ {
 		word := binary.LittleEndian.Uint64(data[i&mask:])
-		a := uint32(word) * KHashMul32 >> nearShift
-		b := uint32(word * kHashMul64Long >> farShift)
-		ncount := h.near.counts[a]
-		nrow := &h.near.positions[a]
-		(*nrow)[ncount&uint32(len(*nrow)-1)] = P(i)
-		h.near.counts[a] = ncount + 1
-		fcount := h.far.counts[b]
-		frow := &h.far.positions[b]
-		(*frow)[fcount&uint32(len(*frow)-1)] = P(i)
-		h.far.counts[b] = fcount + 1
+		insert(uint32(word)*KHashMul32>>nearShift, uint32(word*kHashMul64Long>>farShift), i)
 	}
 }
 
@@ -220,10 +247,12 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 		count := h.far.counts[b]
 		row := &h.far.positions[b]
 		slots := uint32(len(*row))
-		for i, limit := uint32(1), min(count, slots); i <= limit; i++ {
-			prev := uint((*row)[(count-i)&(slots-1)])
+		slotsMask := slots - 1
+		limit := min(count, slots)
+		for i := uint32(1); i <= limit; i++ {
+			prev := uint((*row)[(count-i)&slotsMask])
 			distance := pos - prev
-			if distance == 0 || distance > maxBack {
+			if distance-1 >= maxBack {
 				break
 			}
 			prev &= mask
@@ -244,7 +273,7 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 				probe = data[cur+best]
 			}
 		}
-		(*row)[count&(slots-1)] = P(pos)
+		(*row)[count&slotsMask] = P(pos)
 		h.far.counts[b] = count + 1
 		farDone = true
 	}
@@ -254,10 +283,12 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 		count := h.near.counts[a]
 		row := &h.near.positions[a]
 		slots := uint32(len(*row))
-		for i, limit := uint32(1), min(count, slots); i <= limit; i++ {
-			prev := uint((*row)[(count-i)&(slots-1)])
+		slotsMask := slots - 1
+		limit := min(count, slots)
+		for i := uint32(1); i <= limit; i++ {
+			prev := uint((*row)[(count-i)&slotsMask])
 			distance := pos - prev
-			if distance == 0 || distance > maxBack {
+			if distance-1 >= maxBack {
 				break
 			}
 			prev &= mask
@@ -278,7 +309,7 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 				probe = data[cur+best]
 			}
 		}
-		(*row)[count&(slots-1)] = P(pos)
+		(*row)[count&slotsMask] = P(pos)
 		h.near.counts[a] = count + 1
 		nearDone = true
 	}

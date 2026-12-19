@@ -78,3 +78,14 @@ func TestPhraseIndexDepth(t *testing.T) {
 		}
 	}
 }
+
+func TestDualIndexDepth(t *testing.T) {
+	for _, q := range []int{7, 8, 9} {
+		for _, size := range []uint{1 << 16, 1 << 20} {
+			h := NewPlan(q, 22, false).hasher(size)
+			if h.Type_ != 9 || h.Block_bits != q-3 {
+				t.Errorf("Q%d size %d: got H%d bits %d, want H9 bits %d", q, size, h.Type_, h.Block_bits, q-3)
+			}
+		}
+	}
+}

@@ -14,7 +14,11 @@ func TestIndexPositionWidth(t *testing.T) {
 	const size = 1 << 16
 	data := pseudoRandom(size + 1)
 	for _, typ := range []int{PhraseIndex, DualIndex} {
-		for _, blockBits := range []int{4, 5} {
+		bits := []int{4, 5}
+		if typ == DualIndex {
+			bits = append(bits, 6)
+		}
+		for _, blockBits := range bits {
 			p := common.EncoderParams{Hasher: common.HasherParams{Type_: typ, Block_bits: blockBits, Bucket_bits: 10, Num_last_distances_to_check: 4}}
 			for _, next := range []struct {
 				size  uint
@@ -53,6 +57,7 @@ func TestLiteralScanHistory(t *testing.T) {
 		{Type_: 6, Bucket_bits: 6, Block_bits: 5, Hash_len: 5},
 		{Type_: DualIndex, Bucket_bits: 6, Block_bits: 3},
 		{Type_: DualIndex, Bucket_bits: 6, Block_bits: 5},
+		{Type_: DualIndex, Bucket_bits: 6, Block_bits: 6},
 	} {
 		makeIndex := func() Handle {
 			h := newHasher(p)
