@@ -107,6 +107,7 @@ func processCommandsFast(s *Reader) (int, bool) {
 	distRb := s.distRb
 	distRbIdx := s.distRbIdx
 	maxDistance := s.maxDistance
+	postfixBits := uint(s.distancePostfixBits)
 	var i int
 	if s.state == stateCommandInner {
 		i = s.loopCounter
@@ -414,7 +415,7 @@ PostLiterals:
 				} else {
 					n := uint32(e.extraBits)
 					rest := (bits >> depth) & ((uint32(1) << n) - 1)
-					distanceCode = int(e.value) + (int(rest) << s.distancePostfixBits)
+					distanceCode = int(e.value + (rest << postfixBits))
 					distanceContext = 0
 					total := depth + n
 					val >>= total
@@ -441,19 +442,17 @@ PostLiterals:
 				rest := uint32(val) & ((uint32(1) << n) - 1)
 				val >>= n
 				avail -= n
-				distanceCode = base + (int(rest) << s.distancePostfixBits)
+				distanceCode = base + int(rest<<postfixBits)
 				distanceContext = 0
 			}
 		}
 	DistanceDecoded:
 		s.blockLength[2]--
 	}
-	if maxDistance != s.maxBackwardDistance {
-		if pos < s.maxBackwardDistance {
-			maxDistance = pos
-		} else {
-			maxDistance = s.maxBackwardDistance
-		}
+	if pos < s.maxBackwardDistance {
+		maxDistance = pos
+	} else {
+		maxDistance = s.maxBackwardDistance
 	}
 	i = s.copyLength
 	if distanceCode > maxDistance {
@@ -529,12 +528,17 @@ PostLiterals:
 			}
 		} else {
 			src := pos - distance
-			dst := ring[pos : pos+16]
-			from := ring[src : src+16]
-			binary.LittleEndian.PutUint64(dst, binary.LittleEndian.Uint64(from))
-			binary.LittleEndian.PutUint64(dst[8:], binary.LittleEndian.Uint64(from[8:]))
+			dst := (*[16]byte)(ring[pos : pos+16])
+			from := (*[16]byte)(ring[src : src+16])
+			*dst = *from
 			if i > 16 {
-				copy(ring[pos+16:], ring[src+16:src+max(i, 32)])
+				if i <= 32 {
+					dst2 := (*[16]byte)(ring[pos+16 : pos+32])
+					from2 := (*[16]byte)(ring[src+16 : src+32])
+					*dst2 = *from2
+				} else {
+					copy(ring[pos+16:], ring[src+16:src+i])
+				}
 			}
 			pos += i
 		}
