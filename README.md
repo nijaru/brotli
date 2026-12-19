@@ -123,7 +123,6 @@ helpers. Pre-shared dictionaries and `NewWriterV2`, `Encoder`, and
 ```sh
 go test ./...
 go test -race ./...
-GOEXPERIMENT=simd go test ./... # optional experimental matcher; requires Go 1.27+
 ```
 
 Install the `brotli` CLI to include interoperability tests against the C
