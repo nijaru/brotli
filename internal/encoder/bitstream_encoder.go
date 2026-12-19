@@ -679,6 +679,15 @@ func chooseBitDepths(histogram []uint32, depth []byte, maxBits int) {
 		boundaries[i] = len(symbols)
 	}
 
+	// Rounding very rare symbols up to one slot at maxBits can
+	// oversubscribe a skewed histogram. Rebuild with bounded depths.
+	if codeSpaceUsed > totalCodeSpace {
+		var tree [2*common.NumLiteralSymbols+1]HuffmanTree
+		clear(depth)
+		CreateHuffmanTree(histogram, uint(len(histogram)), maxBits, tree[:], depth)
+		return
+	}
+
 	// Move the boundaries till the code space is filled.
 	for codeSpaceUsed < totalCodeSpace {
 		available := totalCodeSpace - codeSpaceUsed
