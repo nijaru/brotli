@@ -67,7 +67,7 @@ not a decoder option.
 
 ## Measured snapshot
 
-[Full Q0–Q11 tables](snapshot.md) compare `33172e7` with the pre-redesign baseline `a751361`, upstream Go v1.2.7, Google C 1.2.1 and Rust `brotli` 9.1.6. Both hosts used Go 1.27.5 and rustc 1.100.1:
+[Full Q0–Q11 tables](snapshot.md) compare `df7fae2` with the pre-redesign baseline `a751361`, upstream Go v1.2.7, Google C 1.2.1 and Rust `brotli` 9.1.6. Both hosts used Go 1.27.5 and rustc 1.100.1:
 
 - Apple M3 Max, macOS arm64, Apple Clang 21.0.0.
 - Intel Core i9-13900KF, Linux amd64, GCC 16.2.1. The entire harness ran under `taskset -c 4`, including Go runtime threads.
@@ -76,10 +76,21 @@ The ratios below are native throughput divided by baseline throughput, using the
 
 | Host | Encode | Decode block | Decode stream |
 |---|---:|---:|---:|
-| M3 Max | 1.58× | 2.85× | 2.74× |
-| i9-13900KF | 1.65× | 2.05× | 1.99× |
+| M3 Max | 1.66× | 2.94× | 2.77× |
+| i9-13900KF | 1.77× | 2.13× | 2.01× |
 
-On Opticks at Q11, native produced 141,729 bytes, within 31 bytes of both C and Rust, and encoded faster than either on both hosts. At the other end, C encoded Q0–Q4 faster on both inputs. On Q10–Q11 streams, Rust decoded faster than native block decoding on both hosts. These results cover only prose and JSON. Small timing differences, especially on the unpinned Mac, may reflect host load.
+Using the same method against the other implementations, ratios above 1 mean native was faster. Decode uses the native block API.
+
+| Host | Comparison | Encode | Decode |
+|---|---|---:|---:|
+| M3 Max | Upstream Go | 1.66× | 2.92× |
+| M3 Max | Google C | 0.92× | 1.28× |
+| M3 Max | Rust | 1.20× | 1.05× |
+| i9-13900KF | Upstream Go | 1.83× | 2.08× |
+| i9-13900KF | Google C | 0.94× | 0.97× |
+| i9-13900KF | Rust | 1.42× | 0.97× |
+
+On Opticks at Q11, native produced 141,729 bytes, within 31 bytes of both C and Rust, and encoded faster than either on both hosts. C was faster overall at encoding. Rust decoded both Q11 inputs faster than native on both hosts. These results cover only prose and JSON. Small timing differences, especially on the unpinned Mac, may reflect host load.
 
 To reproduce with the same input files (567,198 and 159,770 bytes):
 
@@ -90,5 +101,3 @@ set -- testdata/Isaac.Newton-Opticks.txt \
 python3 bench/compare.py "$@" --rounds 3 -n 5 > encode.csv
 python3 bench/compare.py --decode "$@" --rounds 5 -n 7 > decode.csv
 ```
-
-A separate five-round encode run with `-n 7` confirmed the output sizes but had more timing variation under load. The tables use the initial runs throughout.
