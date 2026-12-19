@@ -11,6 +11,29 @@ import (
 	upstream "github.com/andybalholm/brotli"
 )
 
+func TestWriterDefaults(t *testing.T) {
+	var zero Writer
+	zero.Reset(io.Discard)
+	for _, tc := range []struct {
+		name    string
+		w       *Writer
+		quality int
+	}{
+		{"default", NewWriter(io.Discard), DefaultCompression},
+		{"explicit zero", NewWriterLevel(io.Discard, 0), BestSpeed},
+		{"zero config", NewWriterWithConfig(io.Discard, WriterConfig{}), BestSpeed},
+		{"zero writer", &zero, BestSpeed},
+		{"zero pool config", NewWriterPoolWithConfig(WriterConfig{}).Get(io.Discard), BestSpeed},
+	} {
+		if tc.w.plan.Quality != tc.quality || tc.w.plan.Lgwin != 22 {
+			t.Errorf("%s: quality %d, window %d; want %d, 22", tc.name, tc.w.plan.Quality, tc.w.plan.Lgwin, tc.quality)
+		}
+		if err := tc.w.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestQ0LargeIncompressibleFragment(t *testing.T) {
 	if testing.Short() {
 		t.Skip("16 MiB fragment boundary")
@@ -28,7 +51,7 @@ func TestQ0WindowHeaders(t *testing.T) {
 	src := bytes.Repeat([]byte("window header"), 300)
 	for win := 10; win <= 24; win++ {
 		var output bytes.Buffer
-		w := NewWriterOptions(&output, WriterOptions{Quality: 0, LGWin: win})
+		w := NewWriterWithConfig(&output, WriterConfig{Quality: 0, LGWin: win})
 		if _, err := w.Write(src); err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +74,7 @@ func TestStreamingHistoryWrap(t *testing.T) {
 	}
 	for _, q := range []int{5, 6, 9} {
 		var output bytes.Buffer
-		w := NewWriterOptions(&output, WriterOptions{Quality: q, LGWin: 17})
+		w := NewWriterWithConfig(&output, WriterConfig{Quality: q, LGWin: 17})
 		steps := [...]int{65531, 1, 3, 5, 65497}
 		for pos, i := 0, 0; pos < len(src); i++ {
 			end := min(len(src), pos+steps[i%len(steps)])
@@ -78,7 +101,7 @@ func TestHighQualityHistoryGrowth(t *testing.T) {
 	src := bytes.Repeat([]byte("small writes across a window boundary\n"), 2100)
 	for _, q := range []int{10, 11} {
 		var buf bytes.Buffer
-		w := NewWriterOptions(&buf, WriterOptions{Quality: q, LGWin: 16})
+		w := NewWriterWithConfig(&buf, WriterConfig{Quality: q, LGWin: 16})
 		for _, n := range []int{len(src), 301, len(src)} {
 			buf.Reset()
 			w.Reset(&buf)
@@ -110,7 +133,7 @@ func TestWriterPlanAcrossReset(t *testing.T) {
 		t.Run(fmt.Sprintf("Q%d", q), func(t *testing.T) {
 			config := WriterConfig{Quality: q, LGWin: 25, LargeWindow: true}
 			var buf bytes.Buffer
-			w := NewWriterConfig(&buf, config)
+			w := NewWriterWithConfig(&buf, config)
 			for _, src := range [][]byte{small, large, small} {
 				buf.Reset()
 				w.Reset(&buf)
@@ -125,7 +148,7 @@ func TestWriterPlanAcrossReset(t *testing.T) {
 					t.Fatalf("round trip for %d bytes: %v", len(src), err)
 				}
 				var fresh bytes.Buffer
-				other := NewWriterConfig(&fresh, config)
+				other := NewWriterWithConfig(&fresh, config)
 				if _, err := other.Write(src); err != nil {
 					t.Fatal(err)
 				}

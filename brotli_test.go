@@ -59,7 +59,7 @@ func checkCompressedData(compressedData, wantOriginalData []byte) error {
 
 func TestEncoderNoWrite(t *testing.T) {
 	out := bytes.Buffer{}
-	e := NewWriterOptions(&out, WriterOptions{Quality: 5})
+	e := NewWriterWithConfig(&out, WriterConfig{Quality: 5})
 	if err := e.Close(); err != nil {
 		t.Errorf("Close()=%v, want nil", err)
 	}
@@ -71,7 +71,7 @@ func TestEncoderNoWrite(t *testing.T) {
 
 func TestEncoderEmptyWrite(t *testing.T) {
 	out := bytes.Buffer{}
-	e := NewWriterOptions(&out, WriterOptions{Quality: 5})
+	e := NewWriterWithConfig(&out, WriterConfig{Quality: 5})
 	n, err := e.Write([]byte(""))
 	if n != 0 || err != nil {
 		t.Errorf("Write()=%v,%v, want 0, nil", n, err)
@@ -81,11 +81,11 @@ func TestEncoderEmptyWrite(t *testing.T) {
 	}
 }
 
-func TestWriterOptionsClampQ0LGWin(t *testing.T) {
+func TestWriterConfigClampQ0LGWin(t *testing.T) {
 	input := []byte("hello hello hello hello")
 	for _, lgwin := range []int{0, 2, 9, 10, 24, 25, 30} {
 		out := bytes.Buffer{}
-		w := NewWriterOptions(&out, WriterOptions{Quality: BestSpeed, LGWin: lgwin})
+		w := NewWriterWithConfig(&out, WriterConfig{Quality: BestSpeed, LGWin: lgwin})
 		n, err := w.Write(input)
 		if err != nil {
 			t.Fatalf("LGWin %d: Write() error: %v", lgwin, err)
@@ -125,7 +125,7 @@ func TestIssue22(t *testing.T) {
 
 	for level := BestSpeed; level <= BestCompression; level++ {
 		out := bytes.Buffer{}
-		e := NewWriterOptions(&out, WriterOptions{Quality: level})
+		e := NewWriterWithConfig(&out, WriterConfig{Quality: level})
 		n, err := e.Write(data)
 		if err != nil {
 			t.Errorf("Level %d: Error compressing data: %v", level, err)
@@ -155,7 +155,7 @@ func TestEncoderStreams(t *testing.T) {
 	windowSize := int(math.Pow(2, lgWin))
 	input := pseudoRandomBytes(8 * windowSize)
 	out := bytes.Buffer{}
-	e := NewWriterOptions(&out, WriterOptions{Quality: 11, LGWin: lgWin})
+	e := NewWriterWithConfig(&out, WriterConfig{Quality: 11, LGWin: lgWin})
 	halfInput := input[:len(input)/2]
 	in := bytes.NewReader(halfInput)
 
@@ -181,7 +181,7 @@ func TestEncoderLargeInput(t *testing.T) {
 	for level := BestSpeed; level <= BestCompression; level++ {
 		input := pseudoRandomBytes(1000000)
 		out := bytes.Buffer{}
-		e := NewWriterOptions(&out, WriterOptions{Quality: level})
+		e := NewWriterWithConfig(&out, WriterConfig{Quality: level})
 		in := bytes.NewReader(input)
 
 		n, err := io.Copy(e, in)
@@ -219,7 +219,7 @@ func TestEncoderLargeInput(t *testing.T) {
 func TestEncoderFlush(t *testing.T) {
 	input := pseudoRandomBytes(1000)
 	out := bytes.Buffer{}
-	e := NewWriterOptions(&out, WriterOptions{Quality: 5})
+	e := NewWriterWithConfig(&out, WriterConfig{Quality: 5})
 	in := bytes.NewReader(input)
 	_, err := io.Copy(e, in)
 	if err != nil {
@@ -273,7 +273,7 @@ func (r readerWithTimeout) Read(p []byte) (int, error) {
 
 func TestDecoderStreaming(t *testing.T) {
 	pr, pw := io.Pipe()
-	writer := NewWriterOptions(pw, WriterOptions{Quality: 5, LGWin: 20})
+	writer := NewWriterWithConfig(pw, WriterConfig{Quality: 5, LGWin: 20})
 	reader := readerWithTimeout{NewReader(pr)}
 	ch := make(chan []byte)
 	errch := make(chan error)
@@ -692,7 +692,7 @@ func TestCrossDecoderCompatibility(t *testing.T) {
 				t.Run(fmt.Sprintf("Level_%d", level), func(t *testing.T) {
 					// 1. Compress with OUR encoder
 					var compressedBuf bytes.Buffer
-					w := NewWriterOptions(&compressedBuf, WriterOptions{Quality: level})
+					w := NewWriterWithConfig(&compressedBuf, WriterConfig{Quality: level})
 					w.Write(tc.data)
 					if err := w.Close(); err != nil {
 						t.Fatalf("our encoder failed to close: %v", err)
@@ -763,7 +763,7 @@ func TestDifferentialCBinary(t *testing.T) {
 				t.Run(fmt.Sprintf("Level_%d", level), func(t *testing.T) {
 					// 1. Compress with OUR Go encoder
 					var compressedBuf bytes.Buffer
-					w := NewWriterOptions(&compressedBuf, WriterOptions{Quality: level})
+					w := NewWriterWithConfig(&compressedBuf, WriterConfig{Quality: level})
 					w.Write(tc.data)
 					if err := w.Close(); err != nil {
 						t.Fatalf("our encoder failed to close: %v", err)
@@ -824,7 +824,7 @@ func FuzzRoundTrip(f *testing.F) {
 		for _, level := range []int{0, 1, 5, 9, 11} {
 			// Compress with our Go encoder
 			var compressed bytes.Buffer
-			w := NewWriterOptions(&compressed, WriterOptions{Quality: level})
+			w := NewWriterWithConfig(&compressed, WriterConfig{Quality: level})
 			_, err := w.Write(original)
 			if err != nil {
 				t.Fatalf("Level %d: write failed: %v", level, err)
@@ -872,7 +872,7 @@ func TestDirectBitstreamParity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// 1. Compress with OUR Go encoder at Level 0
 			var compressedBuf bytes.Buffer
-			w := NewWriterOptions(&compressedBuf, WriterOptions{Quality: 0, LGWin: 22})
+			w := NewWriterWithConfig(&compressedBuf, WriterConfig{Quality: 0, LGWin: 22})
 			w.Write(tc.data)
 			w.Close()
 
@@ -1067,7 +1067,7 @@ func TestLargeWindowEncodingAndDecoding(t *testing.T) {
 
 	for _, lgwin := range []int{22, 24, 26, 28} {
 		var compressed bytes.Buffer
-		w := NewWriterConfig(&compressed, WriterConfig{
+		w := NewWriterWithConfig(&compressed, WriterConfig{
 			Quality:     6,
 			LGWin:       lgwin,
 			LargeWindow: lgwin > 24,

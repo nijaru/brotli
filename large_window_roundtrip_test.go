@@ -26,7 +26,7 @@ func TestLargeWindowFarCopy(t *testing.T) {
 	copy(src[gap:], head)
 
 	var compressed bytes.Buffer
-	w := NewWriterConfig(&compressed, WriterConfig{
+	w := NewWriterWithConfig(&compressed, WriterConfig{
 		Quality:     6,
 		LGWin:       25,
 		LargeWindow: true,

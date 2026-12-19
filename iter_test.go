@@ -2,35 +2,8 @@ package brotli
 
 import (
 	"bytes"
-	"slices"
 	"testing"
 )
-
-func TestReaderLines(t *testing.T) {
-	linesInput := "line 1\nline 2\r\nline 3\nline 4"
-	var buf bytes.Buffer
-	bw := NewWriter(&buf)
-	if _, err := bw.Write([]byte(linesInput)); err != nil {
-		t.Fatalf("write failed: %v", err)
-	}
-	if err := bw.Close(); err != nil {
-		t.Fatalf("close failed: %v", err)
-	}
-
-	br := NewReader(&buf)
-	var decodedLines []string
-	for line, err := range br.Lines() {
-		if err != nil {
-			t.Fatalf("unexpected lines error: %v", err)
-		}
-		decodedLines = append(decodedLines, line)
-	}
-
-	expectedLines := []string{"line 1", "line 2", "line 3", "line 4"}
-	if !slices.Equal(decodedLines, expectedLines) {
-		t.Errorf("expected lines %v, got %v", expectedLines, decodedLines)
-	}
-}
 
 func TestReaderChunks(t *testing.T) {
 	text := "abcdefghijklmnopqrstuvwxyz"

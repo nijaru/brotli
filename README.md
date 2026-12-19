@@ -85,13 +85,12 @@ keep beyond the current iteration.
 ## Compatibility
 
 - **Large windows:** The default window is 22 bits. For 25–30 bits, use
-  `NewWriterConfig` with `LargeWindow: true`, set `LGWin`, and choose quality
+  `NewWriterWithConfig` with `LargeWindow: true`, set `LGWin`, and choose quality
   3–11. The decoder must support [RFC 9841](https://www.rfc-editor.org/rfc/rfc9841).
   Qualities 0–2 always use standard windows (at most 24 bits).
-- **HTTP:** `HTTPCompressorWithError` negotiates Brotli, gzip, or identity
+- **HTTP:** `HTTPCompressor(w, r, level)` negotiates Brotli, gzip, or identity
   and sets `Vary: Accept-Encoding`. Return HTTP 406 on `ErrNoAcceptableEncoding`.
-  The older `HTTPCompressor` and `HTTPCompressorWithLevel` helpers fall back
-  to identity instead.
+  On success, close the returned writer before the handler returns.
 - **Upstream differences:** This fork doesn't support pre-shared dictionaries,
   `NewWriterV2`, `Encoder`, or `FastEncoder`.
 

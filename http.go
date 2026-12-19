@@ -8,19 +8,10 @@ import (
 	"strings"
 )
 
-// ErrNoAcceptableEncoding is returned by HTTPCompressorWithError when the
+// ErrNoAcceptableEncoding is returned by HTTPCompressor when the
 // request rejects identity and none of the supported content encodings are
 // acceptable.
 var ErrNoAcceptableEncoding = errors.New("brotli: no acceptable content encoding")
-
-// HTTPCompressor chooses a compression method (brotli, gzip, or none) based on
-// the Accept-Encoding header, sets the Content-Encoding header, and returns a
-// WriteCloser that implements that compression. The Close method must be called
-// before the current HTTP handler returns. Callers that need to reject requests
-// with 406 Not Acceptable should use HTTPCompressorWithError instead.
-func HTTPCompressor(w http.ResponseWriter, r *http.Request) io.WriteCloser {
-	return HTTPCompressorWithLevel(w, r, 4)
-}
 
 type pooledWriterWrapper struct {
 	w    *Writer
@@ -44,54 +35,30 @@ func (pw *pooledWriterWrapper) Close() error {
 	return err
 }
 
-// HTTPCompressorWithLevel uses the permissive header parsing, identity
-// selection, and Vary behavior of the original upstream helper.
-func HTTPCompressorWithLevel(w http.ResponseWriter, r *http.Request, level int) io.WriteCloser {
-	if w.Header().Get("Vary") == "" {
-		w.Header().Set("Vary", "Accept-Encoding")
-	}
-
-	wc, ok := compressorForEncoding(w, level, negotiateContentEncodingUpstream(r, []string{"br", "gzip"}))
-	if !ok {
-		return nopCloser{w}
-	}
-	return wc
-}
-
-// HTTPCompressorWithError negotiates br, gzip, or identity and adds
+// HTTPCompressor negotiates br, gzip, or identity and adds
 // Vary: Accept-Encoding. It returns ErrNoAcceptableEncoding when the request
 // rejects identity and none of the supported content encodings are acceptable.
-// Callers should respond with 406 Not Acceptable in that case.
-func HTTPCompressorWithError(w http.ResponseWriter, r *http.Request, level int) (io.WriteCloser, error) {
+// Respond with 406 Not Acceptable in that case. Otherwise, close the returned
+// writer before the handler returns. level is a Brotli quality (0–11), mapped
+// to the corresponding gzip level if gzip is selected.
+func HTTPCompressor(w http.ResponseWriter, r *http.Request, level int) (io.WriteCloser, error) {
 	addVaryAcceptEncoding(w)
 
-	wc, ok := compressorForEncoding(w, level, negotiateContentEncoding(r, []string{"br", "gzip"}))
-	if !ok {
-		return nil, ErrNoAcceptableEncoding
-	}
-	return wc, nil
-}
-
-func compressorForEncoding(w http.ResponseWriter, level int, encoding string) (io.WriteCloser, bool) {
-	switch encoding {
+	switch negotiateContentEncoding(r, []string{"br", "gzip"}) {
 	case "br":
 		w.Header().Set("Content-Encoding", "br")
 		pool := getWriterPool(level)
 		return &pooledWriterWrapper{
 			w:    pool.Get(w),
 			pool: pool,
-		}, true
+		}, nil
 	case "gzip":
 		w.Header().Set("Content-Encoding", "gzip")
-		gw, err := gzip.NewWriterLevel(w, gzipLevelForBrotliLevel(level))
-		if err != nil {
-			return gzip.NewWriter(w), true
-		}
-		return gw, true
+		return gzip.NewWriterLevel(w, gzipLevelForBrotliLevel(level))
 	case "identity":
-		return nopCloser{w}, true
+		return nopCloser{w}, nil
 	default:
-		return nil, false
+		return nil, ErrNoAcceptableEncoding
 	}
 }
 
@@ -118,28 +85,8 @@ func gzipLevelForBrotliLevel(level int) int {
 	}
 }
 
-// negotiateContentEncodingUpstream mirrors the upstream helper's selection
-// algorithm for the upstream-compatible HTTP functions.
-func negotiateContentEncodingUpstream(r *http.Request, offers []string) string {
-	bestOffer := "identity"
-	bestQ := -1.0
-	specs := parseAcceptUpstream(r.Header, "Accept-Encoding")
-	for _, offer := range offers {
-		for _, spec := range specs {
-			if spec.Q > bestQ && (spec.Value == "*" || spec.Value == offer) {
-				bestQ = spec.Q
-				bestOffer = offer
-			}
-		}
-	}
-	if bestQ == 0 {
-		bestOffer = ""
-	}
-	return bestOffer
-}
-
 // negotiateContentEncoding returns the best offered content encoding for the
-// request's Accept-Encoding header. If two offers match with equal weight and
+// request's Accept-Encoding header. If two offers match with equal weight,
 // then the offer earlier in the list is preferred. If no offers are
 // acceptable, then "" is returned.
 func negotiateContentEncoding(r *http.Request, offers []string) string {
@@ -216,39 +163,6 @@ type acceptSpec struct {
 	Q     float64
 }
 
-// parseAcceptUpstream mirrors the original upstream parser.
-func parseAcceptUpstream(header http.Header, key string) (specs []acceptSpec) {
-loop:
-	for _, s := range header[key] {
-		for {
-			var spec acceptSpec
-			spec.Value, s = expectTokenSlash(s)
-			if spec.Value == "" {
-				continue loop
-			}
-			spec.Q = 1.0
-			s = skipSpace(s)
-			if strings.HasPrefix(s, ";") {
-				s = skipSpace(s[1:])
-				if !strings.HasPrefix(s, "q=") {
-					continue loop
-				}
-				spec.Q, s = expectQualityUpstream(s[2:])
-				if spec.Q < 0.0 {
-					continue loop
-				}
-			}
-			specs = append(specs, spec)
-			s = skipSpace(s)
-			if !strings.HasPrefix(s, ",") {
-				continue loop
-			}
-			s = skipSpace(s[1:])
-		}
-	}
-	return
-}
-
 // parseAccept parses Accept* headers.
 func parseAccept(header http.Header, key string) (specs []acceptSpec) {
 	for _, line := range header[key] {
@@ -320,36 +234,6 @@ func expectTokenSlash(s string) (token, rest string) {
 		}
 	}
 	return s[:i], s[i:]
-}
-
-func expectQualityUpstream(s string) (q float64, rest string) {
-	switch {
-	case len(s) == 0:
-		return -1, ""
-	case s[0] == '0':
-		q = 0
-	case s[0] == '1':
-		q = 1
-	default:
-		return -1, ""
-	}
-	s = s[1:]
-	if !strings.HasPrefix(s, ".") {
-		return q, s
-	}
-	s = s[1:]
-	i := 0
-	n := 0
-	d := 1
-	for ; i < len(s); i++ {
-		b := s[i]
-		if b < '0' || b > '9' {
-			break
-		}
-		n = n*10 + int(b) - '0'
-		d *= 10
-	}
-	return q + float64(n)/float64(d), s[i:]
 }
 
 func expectQuality(s string) (q float64, rest string) {

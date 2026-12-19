@@ -5,6 +5,7 @@
 package brotli_test
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"io"
@@ -74,18 +75,18 @@ func ExampleEncode() {
 	// Hello, Brotli block compression!
 }
 
-func ExampleReader_Lines() {
+func ExampleReader_lines() {
 	text := "first line\nsecond line\nthird line"
 	compressed := brotli.Encode(nil, []byte(text), brotli.DefaultCompression)
 
 	r := brotli.NewReader(bytes.NewReader(compressed))
 
-	// Stream line by line using Go 1.23+ range iterators
-	for line, err := range r.Lines() {
-		if err != nil {
-			log.Fatal(err)
-		}
-		fmt.Println(line)
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		fmt.Println(scanner.Text())
+	}
+	if err := scanner.Err(); err != nil {
+		log.Fatal(err)
 	}
 
 	// Output:

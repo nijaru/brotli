@@ -21,18 +21,8 @@ const (
 	operationFinish  = 2
 )
 
-// WriterOptions configures Writer. Its fields match upstream
-// github.com/andybalholm/brotli.
-type WriterOptions struct {
-	// Quality controls the compression-speed vs compression-density trade-offs.
-	// The higher the quality, the slower the compression. Range is 0 to 11.
-	Quality int
-	// LGWin is the base 2 logarithm of the sliding window size.
-	// Range is 10 to 24. 0 selects the default (22).
-	LGWin int
-}
-
-// WriterConfig configures Writer with optional large-window encoding.
+// WriterConfig configures a [Writer] or [WriterPool]. Its zero value uses
+// [BestSpeed] (quality 0) and a 22-bit window. Use [NewWriter] for quality 6.
 type WriterConfig struct {
 	// Quality controls the compression-speed vs compression-density trade-offs.
 	// The higher the quality, the slower the compression. Range is 0 to 11.
@@ -50,6 +40,8 @@ var (
 	errWriterClosed = errors.New("brotli: Writer is closed")
 )
 
+// Writer compresses a stream. Call Close to finish it. A zero Writer must
+// be initialized with Reset, which uses the zero [WriterConfig].
 type Writer struct {
 	dst  io.Writer
 	err  error
@@ -59,9 +51,7 @@ type Writer struct {
 	genericState encoder.State
 }
 
-// Writes to the returned writer are compressed and written to dst.
-// It is the caller's responsibility to call Close on the Writer when done.
-// Writes may be buffered and not flushed until Close.
+// NewWriter compresses to dst at [DefaultCompression].
 func NewWriter(dst io.Writer) *Writer {
 	return NewWriterLevel(dst, DefaultCompression)
 }
@@ -71,21 +61,11 @@ func NewWriter(dst io.Writer) *Writer {
 // The compression level can be DefaultCompression or any integer value between
 // BestSpeed and BestCompression inclusive.
 func NewWriterLevel(dst io.Writer, level int) *Writer {
-	return NewWriterOptions(dst, WriterOptions{
-		Quality: level,
-	})
+	return NewWriterWithConfig(dst, WriterConfig{Quality: level})
 }
 
-// NewWriterOptions is like NewWriter but specifies WriterOptions.
-func NewWriterOptions(dst io.Writer, options WriterOptions) *Writer {
-	return NewWriterConfig(dst, WriterConfig{
-		Quality: options.Quality,
-		LGWin:   options.LGWin,
-	})
-}
-
-// NewWriterConfig creates a writer with optional large-window encoding.
-func NewWriterConfig(dst io.Writer, config WriterConfig) *Writer {
+// NewWriterWithConfig compresses to dst using config.
+func NewWriterWithConfig(dst io.Writer, config WriterConfig) *Writer {
 	w := &Writer{plan: writerPlan(config)}
 	w.Reset(dst)
 	return w

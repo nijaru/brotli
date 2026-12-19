@@ -38,7 +38,10 @@ func TestHTTPCompressorGzipFallback(t *testing.T) {
 	req.Header.Set("Accept-Encoding", "gzip")
 	rec := httptest.NewRecorder()
 
-	w := HTTPCompressorWithLevel(rec, req, BestCompression)
+	w, err := HTTPCompressor(rec, req, BestCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := w.Write(input); err != nil {
 		t.Fatalf("Write() error: %v", err)
 	}
@@ -68,32 +71,32 @@ func TestHTTPCompressorGzipFallback(t *testing.T) {
 	}
 }
 
-func TestHTTPCompressorWithErrorRejectsUnacceptable(t *testing.T) {
+func TestHTTPCompressorRejectsUnacceptable(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Accept-Encoding", "identity;q=0, *;q=0")
 	rec := httptest.NewRecorder()
 
-	w, err := HTTPCompressorWithError(rec, req, DefaultCompression)
+	w, err := HTTPCompressor(rec, req, DefaultCompression)
 	if !errors.Is(err, ErrNoAcceptableEncoding) {
-		t.Fatalf("HTTPCompressorWithError() error = %v, want %v", err, ErrNoAcceptableEncoding)
+		t.Fatalf("HTTPCompressor() error = %v, want %v", err, ErrNoAcceptableEncoding)
 	}
 	if w != nil {
-		t.Fatal("HTTPCompressorWithError() returned a writer with an unacceptable encoding")
+		t.Fatal("HTTPCompressor() returned a writer with an unacceptable encoding")
 	}
 	if got := rec.Header().Get("Vary"); got != "Accept-Encoding" {
 		t.Fatalf("Vary=%q, want Accept-Encoding", got)
 	}
 }
 
-func TestHTTPCompressorWithErrorBrotli(t *testing.T) {
+func TestHTTPCompressorBrotli(t *testing.T) {
 	input := bytes.Repeat([]byte("strict brotli "), 64)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Accept-Encoding", "br")
 	rec := httptest.NewRecorder()
 
-	w, err := HTTPCompressorWithError(rec, req, DefaultCompression)
+	w, err := HTTPCompressor(rec, req, DefaultCompression)
 	if err != nil {
-		t.Fatalf("HTTPCompressorWithError() error: %v", err)
+		t.Fatalf("HTTPCompressor() error: %v", err)
 	}
 	if _, err := w.Write(input); err != nil {
 		t.Fatalf("Write() error: %v", err)
@@ -113,13 +116,13 @@ func TestHTTPCompressorWithErrorBrotli(t *testing.T) {
 	}
 }
 
-func TestHTTPCompressorWithErrorIdentity(t *testing.T) {
+func TestHTTPCompressorIdentity(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
-	w, err := HTTPCompressorWithError(rec, req, DefaultCompression)
+	w, err := HTTPCompressor(rec, req, DefaultCompression)
 	if err != nil {
-		t.Fatalf("HTTPCompressorWithError() error: %v", err)
+		t.Fatalf("HTTPCompressor() error: %v", err)
 	}
 	if _, err := w.Write([]byte("identity")); err != nil {
 		t.Fatalf("Write() error: %v", err)
@@ -132,41 +135,7 @@ func TestHTTPCompressorWithErrorIdentity(t *testing.T) {
 	}
 }
 
-func TestHTTPCompressorWithLevelKeepsIdentityFallback(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Accept-Encoding", "identity;q=0, *;q=0")
-	rec := httptest.NewRecorder()
-
-	w := HTTPCompressorWithLevel(rec, req, DefaultCompression)
-	if _, err := w.Write([]byte("identity")); err != nil {
-		t.Fatalf("Write() error: %v", err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatalf("Close() error: %v", err)
-	}
-	if got := rec.Header().Get("Content-Encoding"); got != "" {
-		t.Fatalf("Content-Encoding=%q, want empty", got)
-	}
-}
-
-func TestHTTPCompressorWithLevelPreservesUpstreamVary(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Accept-Encoding", "br")
-	rec := httptest.NewRecorder()
-	rec.Header().Set("Vary", "Accept-Language")
-
-	w := HTTPCompressorWithLevel(rec, req, DefaultCompression)
-	w.Write([]byte("hello"))
-	w.Close()
-
-	for _, v := range rec.Header().Values("Vary") {
-		if v == "Accept-Encoding" {
-			t.Fatal("HTTPCompressorWithLevel added Accept-Encoding to an existing Vary header")
-		}
-	}
-}
-
-func TestHTTPCompressorWithErrorVary(t *testing.T) {
+func TestHTTPCompressorVary(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		vary []string
@@ -186,7 +155,7 @@ func TestHTTPCompressorWithErrorVary(t *testing.T) {
 			for _, v := range tt.vary {
 				rec.Header().Add("Vary", v)
 			}
-			w, err := HTTPCompressorWithError(rec, req, DefaultCompression)
+			w, err := HTTPCompressor(rec, req, DefaultCompression)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -200,40 +169,7 @@ func TestHTTPCompressorWithErrorVary(t *testing.T) {
 	}
 }
 
-func TestHTTPCompressorWithLevelMatchesUpstreamNegotiation(t *testing.T) {
-	tests := []struct {
-		name   string
-		header string
-		want   string
-	}{
-		{"upstream identity weighting", "identity;q=0.9, gzip;q=0.5", "gzip"},
-		{"upstream case sensitivity", "BR", ""},
-		{"upstream malformed line", "br;q=bogus, gzip", ""},
-		{"upstream uppercase quality", "br;Q=1, gzip", ""},
-		{"upstream permissive quality", "br;q=1.5, gzip;q=1", "br"},
-		{"gzip", "gzip;q=0.5", "gzip"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			req.Header.Set("Accept-Encoding", tt.header)
-			rec := httptest.NewRecorder()
-
-			w := HTTPCompressorWithLevel(rec, req, DefaultCompression)
-			if _, err := w.Write([]byte("payload")); err != nil {
-				t.Fatalf("Write() error: %v", err)
-			}
-			if err := w.Close(); err != nil {
-				t.Fatalf("Close() error: %v", err)
-			}
-			if got := rec.Header().Get("Content-Encoding"); got != tt.want {
-				t.Fatalf("Content-Encoding=%q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestHTTPCompressorWithErrorUsesRFCSemantics(t *testing.T) {
+func TestHTTPCompressorUsesRFCSemantics(t *testing.T) {
 	tests := []struct {
 		name   string
 		header string
@@ -254,9 +190,9 @@ func TestHTTPCompressorWithErrorUsesRFCSemantics(t *testing.T) {
 			req.Header.Set("Accept-Encoding", tt.header)
 			rec := httptest.NewRecorder()
 
-			w, err := HTTPCompressorWithError(rec, req, DefaultCompression)
+			w, err := HTTPCompressor(rec, req, DefaultCompression)
 			if err != nil {
-				t.Fatalf("HTTPCompressorWithError() error: %v", err)
+				t.Fatalf("HTTPCompressor() error: %v", err)
 			}
 			if _, err := w.Write([]byte("payload")); err != nil {
 				t.Fatalf("Write() error: %v", err)
@@ -274,7 +210,7 @@ func TestHTTPCompressorWithErrorUsesRFCSemantics(t *testing.T) {
 func TestHTTPPoolSafety(t *testing.T) {
 	input := []byte("http pool safety payload http pool safety payload http pool safety payload")
 
-	// Launch concurrent goroutines compressing different inputs via HTTPCompressorWithLevel
+	// Launch concurrent goroutines compressing different inputs via HTTPCompressor
 	var wg sync.WaitGroup
 	for i := 0; i < 50; i++ {
 		wg.Add(1)
@@ -284,7 +220,11 @@ func TestHTTPPoolSafety(t *testing.T) {
 			req.Header.Set("Accept-Encoding", "br")
 			rec := httptest.NewRecorder()
 
-			w := HTTPCompressorWithLevel(rec, req, DefaultCompression)
+			w, err := HTTPCompressor(rec, req, DefaultCompression)
+			if err != nil {
+				t.Error(err)
+				return
+			}
 			if _, err := w.Write(input); err != nil {
 				t.Errorf("routine %d Write() error: %v", id, err)
 				return
@@ -321,13 +261,16 @@ func BenchmarkHTTPResponseCompression(b *testing.B) {
 
 	for b.Loop() {
 		rec := httptest.NewRecorder()
-		w := HTTPCompressorWithLevel(rec, req, DefaultCompression)
+		w, err := HTTPCompressor(rec, req, DefaultCompression)
+		if err != nil {
+			b.Fatal(err)
+		}
 		w.Write(input)
 		w.Close()
 	}
 }
 
-func BenchmarkHTTPCompressorWithErrorVary(b *testing.B) {
+func BenchmarkHTTPCompressorVary(b *testing.B) {
 	for _, tc := range []struct {
 		name string
 		vary []string
@@ -345,7 +288,7 @@ func BenchmarkHTTPCompressorWithErrorVary(b *testing.B) {
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				w, err := HTTPCompressorWithError(rec, req, DefaultCompression)
+				w, err := HTTPCompressor(rec, req, DefaultCompression)
 				if err != nil {
 					b.Fatal(err)
 				}
