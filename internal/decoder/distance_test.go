@@ -1,11 +1,64 @@
 package decoder
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
 	"github.com/nijaru/brotli/internal/common"
 )
+
+// Resume immediately before an explicit distance so both the table and
+// fallback paths must finish a copy in the fast loop, not the generic one.
+func TestFastDistanceCopy(t *testing.T) {
+	const pos, size = 128, 256
+	var s Reader
+	s.numBlockTypes = [3]uint32{1, 1, 1}
+	s.ringbufferSize, s.maxBackwardDistance = size, size
+	s.ringbuffer = make([]byte, size+kRingBufferWriteAheadSlack)
+	for i := range pos {
+		s.ringbuffer[i] = byte(i * 71)
+	}
+	s.numDirectDistanceCodes = common.NumDistanceShortCodes
+	tree := make([]common.HuffmanCode, 256)
+	s.distanceHGroup.HTrees = [][]common.HuffmanCode{tree}
+	s.fastDist = make([]fastDistEntry, 256)
+	input := make([]byte, 1024)
+	for postfix := uint(0); postfix <= 3; postfix++ {
+		s.distancePostfixBits = uint32(postfix)
+		s.distancePostfixMask = 1<<postfix - 1
+		for _, n := range []int{15, 16, 17, 31, 32, 33} {
+			for _, d := range []int{n, n + 1, 97} {
+				var code uint16
+				var extra uint32
+				common.PrefixEncodeCopyDistance(uint(d)+common.NumDistanceShortCodes-1, 0, postfix, &code, &extra)
+				tree[0] = common.HuffmanCode{Bits: 8, Value: code & 1023}
+				binary.LittleEndian.PutUint32(input, extra<<8)
+				for _, cached := range []bool{false, true} {
+					clear(s.ringbuffer[pos:])
+					s.br = common.BitReader{BitPos: 64, Input: input, InputLen: uint(len(input))}
+					s.numDistHtrees = 1
+					if !cached {
+						s.numDistHtrees = 0
+					}
+					prepareDistanceFast(&s)
+					if (s.fastDistByContext[0] != nil) != cached {
+						t.Fatal("wrong distance path")
+					}
+					s.state, s.pos = stateCommandPostDecodeLiterals, pos
+					s.distanceCode, s.distanceContext = -1, 0
+					s.copyLength, s.metaBlockRemainingLen = n, n
+					s.blockLength[2] = 1
+					result, handled := processCommandsFast(&s)
+					if !handled || result != decoderSuccess || s.pos != pos+n || s.distanceCode != d ||
+						!bytes.Equal(s.ringbuffer[pos:pos+n], s.ringbuffer[pos-d:pos-d+n]) {
+						t.Fatalf("postfix=%d copy=%d distance=%d cached=%v: handled=%v result=%d pos=%d distance=%d", postfix, n, d, cached, handled, result, s.pos, s.distanceCode)
+					}
+				}
+			}
+		}
+	}
+}
 
 func TestDistanceWindow(t *testing.T) {
 	// The maximum 15-bit prefix leaves exactly 17 usable bits in the
