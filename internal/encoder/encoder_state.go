@@ -58,6 +58,7 @@ type State struct {
 	IsMetadata             bool
 	MetaBlockRemainingLen  int
 	IsInitialized          bool
+	work                   *workspace
 }
 
 // workspace keeps the large reusable buffers from one completed stream.
@@ -95,7 +96,11 @@ func (s *State) ReleaseWorkspace() {
 	if s == nil {
 		return
 	}
-	ws := &workspace{
+	ws := s.work
+	if ws == nil {
+		ws = &workspace{}
+	}
+	*ws = workspace{
 		hasher:             s.Hasher_,
 		commands:           s.Commands,
 		storage:            s.Storage,
@@ -127,6 +132,7 @@ func (s *State) ReleaseWorkspace() {
 	s.blockDst = nil
 	s.Dst = nil
 	s.Err = nil
+	s.work = nil
 	workspacePool(s.Plan).Put(ws)
 }
 
@@ -143,6 +149,7 @@ func (s *State) AttachWorkspace(plan Plan) {
 	if ws == nil {
 		return
 	}
+	s.work = ws
 	s.Plan = plan
 	s.Hasher_ = ws.hasher
 	s.Commands = ws.commands
