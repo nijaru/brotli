@@ -65,6 +65,39 @@ The frontier benchmarks cover `text`, `logs`, `records`, `random`, `runs`, and
 `large` (mixed text and logs). Decoder quality labels identify the encoder setting,
 not a decoder option.
 
+## M3 Max comparison at `ebbf363`
+
+This run used the same Opticks and JSON files, toolchains, and codec versions as
+[the two-host snapshot](#measured-snapshot) below. Both directions used
+`--base none --rounds 3 -n 5`. Each column is the geometric mean of 24 native / comparison
+ratios (two files × Q0–Q11), using the median of three rounds per case. Higher
+throughput is better; a byte ratio below 1 means smaller native output.
+
+| Comparison | Encode MB/s ratio | Encoded bytes ratio | Block decode MB/s ratio | Stream decode MB/s ratio |
+|---|---:|---:|---:|---:|
+| Upstream Go | 1.67× | 0.998× | 2.77× | 2.66× |
+| Google C | 0.95× | 0.998× | 1.23× | 1.18× |
+| Rust | 1.22× | 0.954× | 1.01× | 0.97× |
+
+The decode columns change the native API only. Google C encoded both files
+faster at Q0–Q5. At Q11 native encoded 1.67× and 1.75× as fast as C on
+Opticks and JSON respectively, within 15 bytes of C on each. These are
+same-level results, not comparisons at equal compressed size. Small timing
+differences on the unpinned Mac are inconclusive.
+
+Median worker peak RSS in MiB (median across cases after taking each case's
+median across rounds) includes runtime, input, output, and retained storage:
+
+| Operation | Native | Upstream Go | Google C | Rust |
+|---|---:|---:|---:|---:|
+| Encode | 18.27 | 36.13 | 6.31 | 15.74 |
+| Decode | 10.75 block / 11.25 stream | 14.30 | 2.66 | 3.02 |
+
+In separate Q6 `-benchmem` runs on `text` and `logs`, native `Reader` reuse
+and block decoding into reusable storage both reported 0 B/op. Reused writers
+reported 0 allocs/op after rounding, but occasional allocations contributed
+up to 5,419 B/op across the three 300 ms runs.
+
 ## Measured snapshot
 
 [Full Q0–Q11 tables](snapshot.md) compare `df7fae2` with the pre-redesign baseline `a751361`, upstream Go v1.2.7, Google C 1.2.1 and Rust `brotli` 9.1.6. Both hosts used Go 1.27.5 and rustc 1.100.1:
