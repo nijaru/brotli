@@ -3,6 +3,7 @@ package hash
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"testing"
 
 	"github.com/nijaru/brotli/internal/common"
@@ -65,6 +66,51 @@ func TestQuickFallback(t *testing.T) {
 		h.FindLongestMatch(nil, data, 31, []int{0}, 24, 8, 16, 0, 100, &out)
 		if out.Len != 5 || out.Distance != 16 {
 			t.Fatalf("H%d: %+v", kind, out)
+		}
+	}
+}
+
+func TestQuickScan(t *testing.T) {
+	checkScan(t, newQuick[[6]byte](16), newQuick[[6]byte](16))
+	checkScan(t, newQuick[[7]byte](16), newQuick[[7]byte](16))
+	checkScan(t, newQuick[[8]byte](17), newQuick[[8]byte](17))
+}
+
+func checkScan[P QuickPrefix](t *testing.T, batch, single *Quick[P]) {
+	t.Helper()
+	batch.Initialize(nil)
+	single.Initialize(nil)
+	// Disable dictionary probes so the comparison isolates history matches.
+	batch.dict_num_lookups, single.dict_num_lookups = 128, 128
+	cache := []int{17}
+	const start, sparseAt, spree = 32, 96, 64
+	for _, end := range []uint{104, 105, 114, 360, 1130, 4096, 8192} {
+		data := pseudoRandom(8192)
+		batch.Prepare(false, end, data)
+		single.Prepare(false, end, data)
+		if end >= 360 {
+			copy(data[end-40:], data[end-57:end-40])
+		}
+		var got, want SearchResult
+		next := batch.Scan(nil, data, 8191, cache, start, end, 1024, sparseAt, spree, 0, &got)
+		pos := uint(start)
+		for pos+8 < end {
+			single.FindLongestMatch(nil, data, 8191, cache, pos, end-pos, min(pos, 1024), 0, 0, &want)
+			if want.Score != 0 {
+				break
+			}
+			pos++
+			if pos > sparseAt {
+				stride := SparseStride(pos, sparseAt, spree, 16)
+				stop := min(pos+4*stride, end-max(7, stride))
+				for pos < stop {
+					single.Store(data, 8191, pos)
+					pos += stride
+				}
+			}
+		}
+		if next != pos || got != want || !slices.Equal(batch.positions, single.positions) || !slices.Equal(batch.short, single.short) {
+			t.Fatalf("end %d: scan at %d %+v, individual probes at %d %+v", end, next, got, pos, want)
 		}
 	}
 }

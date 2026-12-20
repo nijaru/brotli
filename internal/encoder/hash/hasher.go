@@ -89,12 +89,15 @@ func backwardReferencePenaltyUsingLastDistance(distance_short_code uint) uint {
 	return uint(39) + ((0x1CA10 >> (distance_short_code & 0xE)) & 0xE)
 }
 
-// The shallow plan checks just the first entry. Stop probing after
-// fewer than one successful lookup per 128 entries.
+// The shallow plan checks just the first entry. Keep the cutoff in this
+// inline wrapper so literal runs stop paying for calls after poor results.
 func (h *hasherCommon) searchDictionary(dict *common.EncoderDictionary, data []byte, limit, back, maxDistance uint, out *SearchResult, shallow bool) {
-	if h.dict_num_matches < h.dict_num_lookups>>7 {
-		return
+	if h.dict_num_matches >= h.dict_num_lookups>>7 {
+		h.lookupDictionary(dict, data, limit, back, maxDistance, out, shallow)
 	}
+}
+
+func (h *hasherCommon) lookupDictionary(dict *common.EncoderDictionary, data []byte, limit, back, maxDistance uint, out *SearchResult, shallow bool) {
 	key := hash14(data) << 1
 	count := uint32(2)
 	if shallow {
@@ -163,6 +166,17 @@ func BackwardMatchLengthCode(m BackwardMatch) uint {
 	} else {
 		return BackwardMatchLength(m)
 	}
+}
+
+// SparseStride progressively thins history stores in long literal runs.
+func SparseStride(pos, sparseAt, spree, maxStride uint) uint {
+	if pos > sparseAt+16*spree {
+		return maxStride
+	}
+	if pos > sparseAt+4*spree {
+		return 4
+	}
+	return 2
 }
 
 func HasherReset(handle Handle) {

@@ -79,15 +79,7 @@ func (h *Quick[P]) FindLongestMatch(dict *common.EncoderDictionary, data []byte,
 	var prefix P
 	cur := data[pos&mask:]
 	word := binary.LittleEndian.Uint64(cur)
-	key := h.key(word)
-	long := uint(h.positions[key])
-	h.positions[key] = uint32(pos)
-	var short uint
-	if len(prefix) > 6 {
-		k := shortKey(word)
-		short = uint(h.short[k])
-		h.short[k] = uint32(pos)
-	}
+	long, short := h.index(h.key(word), word, pos)
 
 	// Lookahead supplies a minimum length. Check the byte past it and
 	// the first four bytes before extending any candidate.
@@ -131,5 +123,90 @@ func (h *Quick[P]) FindLongestMatch(dict *common.EncoderDictionary, data []byte,
 	n := 4 + common.FindMatchLengthWithLimit(prev[4:], cur[4:], limit-4)
 	if score := backwardReferenceScore(n, d); score > out.Score {
 		out.Len, out.Distance, out.Score = n, d, score
+	}
+}
+
+// Pass the long key separately to keep both updates inline in the search loops.
+func (h *Quick[P]) index(key, word uint64, pos uint) (uint, uint) {
+	var prefix P
+	long := uint(h.positions[key])
+	h.positions[key] = uint32(pos)
+	var short uint
+	if len(prefix) > 6 {
+		k := shortKey(word)
+		short = uint(h.short[k])
+		h.short[k] = uint32(pos)
+	}
+
+	return long, short
+}
+
+// Scan searches a literal run in one pass. Unlike a lazy probe it starts
+// without a minimum length, so a four-byte prefix is enough to extend a
+// candidate. A miss returns the first unsearched position with Score unchanged.
+func (h *Quick[P]) Scan(dict *common.EncoderDictionary, data []byte, mask uint, cache []int, pos, end, window, sparseAt, spree, maxDistance uint, out *SearchResult) uint {
+	stop := end - h.HashTypeLength()
+	last := uint(cache[0])
+	threshold := out.Score
+	for ; ; pos++ {
+		if pos > sparseAt {
+			stride := SparseStride(pos, sparseAt, spree, 16)
+			until := min(pos+4*stride, end-max(h.StoreLookahead()-1, stride))
+			for pos < until {
+				h.Store(data, mask, pos)
+				pos += stride
+			}
+		}
+		if pos >= stop {
+			return pos
+		}
+		limit := end - pos
+		back := min(pos, window)
+		var prefix P
+		cur := data[pos&mask:]
+		word := binary.LittleEndian.Uint64(cur)
+		long, short := h.index(h.key(word), word, pos)
+		if d := last; d != 0 && d <= back {
+			prev := data[(pos-d)&mask:]
+			if binary.LittleEndian.Uint32(prev) == uint32(word) {
+				n := 4 + common.FindMatchLengthWithLimit(prev[4:], cur[4:], limit-4)
+				if score := backwardReferenceScoreUsingLastDistance(n); score > threshold {
+					out.Len, out.Distance, out.Score = n, d, score
+					return pos
+				}
+			}
+		}
+
+		// Prefer the longer key. Only probe the second position on a miss.
+		d := pos - long
+		prev := data[long&mask:]
+		if binary.LittleEndian.Uint32(prev) != uint32(word) || d-1 >= back {
+			if len(prefix) == 6 {
+				// Q2 uses the dictionary only while building its initial history.
+				if pos < 4096 {
+					h.searchDictionary(dict, cur, limit, back, maxDistance, out, true)
+					if out.Score > threshold {
+						return pos
+					}
+				}
+				continue
+			}
+			d = pos - short
+			prev = data[short&mask:]
+			if binary.LittleEndian.Uint32(prev) != uint32(word) || d-1 >= back {
+				if len(prefix) == 8 && h.params.Type_ == 4 {
+					h.searchDictionary(dict, cur, limit, back, maxDistance, out, true)
+					if out.Score > threshold {
+						return pos
+					}
+				}
+				continue
+			}
+		}
+		n := 4 + common.FindMatchLengthWithLimit(prev[4:], cur[4:], limit-4)
+		if score := backwardReferenceScore(n, d); score > threshold {
+			out.Len, out.Distance, out.Score = n, d, score
+			return pos
+		}
 	}
 }

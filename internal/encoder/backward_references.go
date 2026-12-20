@@ -134,7 +134,7 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 			}
 			if pos > sparseAt {
 				// Progressively thin the index during long literal runs.
-				stride := sparseStride(pos, sparseAt, spree, 8)
+				stride := hash.SparseStride(pos, sparseAt, spree, 8)
 				if adaptive && pos > sparseAt+32*spree && minScore == hash.ScoreBase+minMatchGain {
 					// Long high-entropy runs rarely repay dense hash probes.
 					stride = 16
@@ -189,16 +189,6 @@ func historyRange(pos, length, distance, storeEnd uint) (uint, uint) {
 	return first, last
 }
 
-func sparseStride(pos, sparseAt, spree, maxStride uint) uint {
-	if pos > sparseAt+16*spree {
-		return maxStride
-	}
-	if pos > sparseAt+4*spree {
-		return 4
-	}
-	return 2
-}
-
 // Keep the quick matcher concrete throughout the loop. These plans have
 // fixed match prices and need neither literal sampling nor a prefix scan.
 func parseQuick[P hash.QuickPrefix](s *State, h *hash.Quick[P], data []byte, mask, pos, size uint) {
@@ -219,21 +209,11 @@ func parseQuick[P hash.QuickPrefix](s *State, h *hash.Quick[P], data []byte, mas
 	insert := s.LastInsertLen
 	for pos+keyLen < end {
 		*current = hash.SearchResult{Score: minScore}
-		h.FindLongestMatch(&p.Dictionary, data, mask, cache, pos, end-pos, min(pos, window), 0, p.Dist.Max_distance, current)
+		next := h.Scan(&p.Dictionary, data, mask, cache, pos, end, window, sparseAt, spree, p.Dist.Max_distance, current)
+		insert += next - pos
+		pos = next
 		if current.Score <= minScore {
-			pos++
-			insert++
-			if pos > sparseAt {
-				// After a sustained literal run, sample one position per 16 bytes.
-				stride := sparseStride(pos, sparseAt, spree, 16)
-				stop := min(pos+4*stride, end-max(lookahead-1, stride))
-				for pos < stop {
-					h.Store(data, mask, pos)
-					pos += stride
-					insert += stride
-				}
-			}
-			continue
+			break
 		}
 
 		for delay := 0; delay < 4 && pos+keyLen < end; delay++ {
