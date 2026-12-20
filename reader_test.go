@@ -21,13 +21,13 @@ func (r fragmentedInput) Read(p []byte) (int, error) {
 }
 
 func TestLiteralResume(t *testing.T) {
-	// Cross the fast path's 28-byte lookahead boundary repeatedly, both
-	// with a single literal table and with context-dependent tables.
+	// Cross the literal, command/distance and block-switch lookahead
+	// boundaries with both single and context-dependent literal tables.
 	inputs := frontierInputs(t)
 	src := bytes.Join([][]byte{inputs["text"][:32768], inputs["logs"][:32768], inputs["text"][32768:65536]}, nil)
 	for _, q := range []int{1, 6, 11} {
 		wire := Encode(nil, src, q)
-		for _, chunk := range []int{1, 27, 28, 29, 67} {
+		for _, chunk := range []int{1, 7, 8, 9, 11, 12, 13, 27, 28, 29, 67} {
 			r := NewReader(fragmentedInput{bytes.NewReader(wire), chunk})
 			got, err := io.ReadAll(r)
 			if err != nil || !bytes.Equal(got, src) {

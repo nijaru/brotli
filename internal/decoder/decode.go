@@ -1775,7 +1775,9 @@ func prepareDistanceFast(s *Reader) {
 						e = fastDistEntry{value: uint32(symbol), depth: depth, kind: 1}
 					} else {
 						base, extra := s.distancePrefix(symbol)
-						if extra <= 17 {
+						// Root entries consume at most eight bits, not the
+						// 15 required by a general Huffman lookup.
+						if extra <= 32-huffmanTableBits {
 							e = fastDistEntry{value: uint32(base), depth: depth, extraBits: byte(extra), kind: 2}
 						}
 					}

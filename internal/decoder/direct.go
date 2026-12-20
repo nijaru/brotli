@@ -66,6 +66,15 @@ func resolveDirectShortDistance(code, idx int, rb *[4]int) (int, int, int) {
 	return distance, idx, 0
 }
 
+// refillFast appends whole bytes until 57–64 bits are available. Call with
+// avail <= 32 and at least eight input bytes. Any partial byte above avail
+// stays aligned with rem[0], so the next refill ORs in the same bits.
+func refillFast(val uint64, avail uint32, rem []byte) (uint64, uint32, []byte) {
+	n := (64 - avail) >> 3
+	val |= binary.LittleEndian.Uint64(rem) << (avail & 63)
+	return val, avail + n<<3, rem[n:]
+}
+
 // processCommandsFast decodes direct block history and linear streaming ring
 // segments without the generic resumable state machine. It returns handled=false
 // after syncing state when the generic decoder should take over.
@@ -95,7 +104,17 @@ func processCommandsFast(s *Reader) (int, bool) {
 	} else {
 		val >>= s.br.BitPos & 63
 	}
-	if s.br.InputLen-s.br.BytePos < 28 {
+	// Check each phase independently. A command (up to 15+24+24 bits)
+	// may need a 32-bit refill after the wide load. A literal batch needs
+	// only the wide load, and a distance at most two 32-bit loads. Keep
+	// the full lookahead for block switches, which also read type and length.
+	const (
+		literalBytes  = 8
+		commandBytes  = 12
+		distanceBytes = 8
+		switchBytes   = 28
+	)
+	if s.br.InputLen-s.br.BytePos < commandBytes {
 		return 0, false
 	}
 	rem := s.br.Input[s.br.BytePos:s.br.InputLen]
@@ -117,16 +136,14 @@ func processCommandsFast(s *Reader) (int, bool) {
 		goto PostLiterals
 	}
 CommandBegin:
-	if len(rem) < 28 {
+	if len(rem) < commandBytes || cmdBlocks && blockLen1 == 0 {
 		saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 			distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-		s.state = stateCommandBegin
-		s.loopCounter = 0
-		return 0, false
-	}
-	if cmdBlocks && blockLen1 == 0 {
-		saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
-			distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+		if len(rem) < switchBytes {
+			s.state = stateCommandBegin
+			s.loopCounter = 0
+			return 0, false
+		}
 		result := s.switchBlock(0, 1)
 		if result != decoderSuccess {
 			return result, true
@@ -142,10 +159,7 @@ CommandBegin:
 	}
 	{
 		if avail <= 32 {
-			next := uint64(binary.LittleEndian.Uint32(rem))
-			val |= next << (avail & 63)
-			rem = rem[4:]
-			avail += 32
+			val, avail, rem = refillFast(val, avail, rem)
 		}
 		bits := uint32(val)
 		e := &s.fastCmd[bits&fastCmdMask]
@@ -217,12 +231,9 @@ CommandInner:
 			start := pos
 			if trivial != 0 {
 				table := s.literalHtree[:]
-				for pos+1 < end && len(rem) >= 28 {
+				for pos+1 < end && len(rem) >= literalBytes {
 					if avail <= 32 {
-						next := uint64(binary.LittleEndian.Uint32(rem))
-						val |= next << (avail & 63)
-						rem = rem[4:]
-						avail += 32
+						val, avail, rem = refillFast(val, avail, rem)
 					}
 					bits := uint32(val)
 					v1, n1 := lookupSymbol(bits, table)
@@ -248,12 +259,9 @@ CommandInner:
 					avail -= used
 				}
 			} else {
-				for pos+1 < end && len(rem) >= 28 {
+				for pos+1 < end && len(rem) >= literalBytes {
 					if avail <= 32 {
-						next := uint64(binary.LittleEndian.Uint32(rem))
-						val |= next << (avail & 63)
-						rem = rem[4:]
-						avail += 32
+						val, avail, rem = refillFast(val, avail, rem)
 					}
 					bits := uint32(val)
 					v1, n1 := lookupSymbol(bits, s.literalTable(p1, p2))
@@ -293,16 +301,14 @@ CommandInner:
 			}
 		}
 		for i > 0 {
-			if len(rem) < 28 {
+			if len(rem) < literalBytes || blockLen0 == 0 {
 				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
-				s.state = stateCommandInner
-				s.loopCounter = i
-				return 0, false
-			}
-			if blockLen0 == 0 {
-				saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
-					distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+				if len(rem) < switchBytes {
+					s.state = stateCommandInner
+					s.loopCounter = i
+					return 0, false
+				}
 				result := s.switchBlock(0, 0)
 				if result != decoderSuccess {
 					return result, true
@@ -330,10 +336,7 @@ CommandInner:
 			if trivial != 0 {
 				table := s.literalHtree[:]
 				if avail <= 32 {
-					next := uint64(binary.LittleEndian.Uint32(rem))
-					val |= next << (avail & 63)
-					rem = rem[4:]
-					avail += 32
+					val, avail, rem = refillFast(val, avail, rem)
 				}
 				value, n := lookupSymbol(uint32(val), table)
 				val >>= n
@@ -342,10 +345,7 @@ CommandInner:
 			} else {
 				table := s.literalTable(p1, p2)
 				if avail <= 32 {
-					next := uint64(binary.LittleEndian.Uint32(rem))
-					val |= next << (avail & 63)
-					rem = rem[4:]
-					avail += 32
+					val, avail, rem = refillFast(val, avail, rem)
 				}
 				value, n := lookupSymbol(uint32(val), table)
 				val >>= n
@@ -382,9 +382,13 @@ PostLiterals:
 		distRbIdx--
 		distanceCode = distRb[distRbIdx&3]
 	} else {
-		if s.blockLength[2] == 0 {
+		if len(rem) < distanceBytes || s.blockLength[2] == 0 {
 			saveFastRight(s, pos, remaining, val, avail, rem, blockLen0, blockLen1, s.blockLength[2],
 				distanceCode, distanceContext, distRb, distRbIdx, maxDistance)
+			if len(rem) < switchBytes {
+				s.state = stateCommandPostDecodeLiterals
+				return 0, false
+			}
 			result := s.switchBlock(0, 2)
 			if result != decoderSuccess {
 				return result, true

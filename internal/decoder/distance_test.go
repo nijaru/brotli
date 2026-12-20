@@ -60,6 +60,35 @@ func TestFastDistanceCopy(t *testing.T) {
 	}
 }
 
+func TestFastDistanceRootWidth(t *testing.T) {
+	// An eight-bit root and 24 extra bits fit exactly in the lookup word.
+	// Larger fields must still go through the refill-capable decoder.
+	var s Reader
+	s.numDirectDistanceCodes = common.NumDistanceShortCodes
+	s.numDistHtrees = 1
+	tree := make([]common.HuffmanCode, 256)
+	s.distanceHGroup.HTrees = [][]common.HuffmanCode{tree}
+	s.fastDist = make([]fastDistEntry, 256)
+	s.br.InputLen = 1024
+	for postfix := uint32(0); postfix <= 3; postfix++ {
+		s.distancePostfixBits = postfix
+		s.distancePostfixMask = 1<<postfix - 1
+		for n := 17; n <= 25; n++ {
+			symbol := common.NumDistanceShortCodes + (2 * (n - 1) << postfix)
+			tree[0] = common.HuffmanCode{Bits: 8, Value: uint16(symbol)}
+			prepareDistanceFast(&s)
+			var want fastDistEntry
+			if n <= 24 {
+				base, _ := s.distancePrefix(symbol)
+				want = fastDistEntry{value: uint32(base), depth: 8, extraBits: byte(n), kind: 2}
+			}
+			if got := s.fastDist[0]; got != want {
+				t.Fatalf("postfix %d, extra %d: got %+v, want %+v", postfix, n, got, want)
+			}
+		}
+	}
+}
+
 func TestDistanceWindow(t *testing.T) {
 	// The maximum 15-bit prefix leaves exactly 17 usable bits in the
 	// fast lookup word. Exercise both sides of that cutoff and all postfix

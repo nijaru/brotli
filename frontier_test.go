@@ -82,7 +82,8 @@ func BenchmarkFrontier(b *testing.B) {
 }
 
 // BenchmarkDecodeFrontier uses identical wire bytes and reusable output
-// for both readers. The block case measures the separate slice API.
+// for both readers. Fragmented limits source reads to 317 bytes to exercise
+// transitions at input boundaries. Block measures the separate slice API.
 func BenchmarkDecodeFrontier(b *testing.B) {
 	inputs := frontierInputs(b)
 	for _, name := range []string{"text", "logs", "records", "random", "runs", "large"} {
@@ -90,16 +91,20 @@ func BenchmarkDecodeFrontier(b *testing.B) {
 		for _, q := range []int{1, 6, 11} {
 			b.Run(fmt.Sprintf("%s/Q%d", name, q), func(b *testing.B) {
 				wire := Encode(nil, src, q)
-				for _, which := range []string{"native", "upstream", "block"} {
+				for _, which := range []string{"native", "fragmented", "upstream", "block"} {
 					b.Run(which, func(b *testing.B) {
 						var input bytes.Reader
+						var source io.Reader = &input
 						var reader interface {
 							io.Reader
 							Reset(io.Reader) error
 						}
 						switch which {
-						case "native":
-							reader = NewReader(&input)
+						case "native", "fragmented":
+							if which == "fragmented" {
+								source = fragmentedInput{&input, 317}
+							}
+							reader = NewReader(source)
 						case "upstream":
 							reader = upstream.NewReader(&input)
 						}
@@ -113,7 +118,7 @@ func BenchmarkDecodeFrontier(b *testing.B) {
 								return got
 							}
 							input.Reset(wire)
-							if err := reader.Reset(&input); err != nil {
+							if err := reader.Reset(source); err != nil {
 								b.Fatal(err)
 							}
 							n, err := io.ReadFull(reader, dst)
