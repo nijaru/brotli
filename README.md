@@ -40,6 +40,7 @@ func main() {
 Quality ranges from 0 (fastest) to 11 (most compression effort). The default
 is 6. To reuse storage, pass the previous result as the first argument to
 `Encode` or `Decode`. Both overwrite from index zero rather than appending.
+Overlapping input and output are supported, but may require a copy.
 
 ## Decoding untrusted input
 

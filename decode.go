@@ -4,14 +4,14 @@ import "math"
 
 // Decode decompresses all Brotli members in src, reusing dst from index zero.
 // It grows dst only when the decoded output exceeds its capacity.
+// If dst overlaps src, Decode copies the input before writing to dst.
 func Decode(dst, src []byte) ([]byte, error) {
 	return decodeWithLimits(dst, src, math.MaxInt, 0)
 }
 
 // DecodeLimit decompresses src and returns ErrOutputLimitExceeded if the
 // decoded output would exceed limit bytes. A non-negative limit is required.
-// The limit also caps decode-output buffer growth, so a small compressed
-// payload cannot force the output slice to grow without bound.
+// The limit applies to decoded length, not slice capacity or total memory use.
 func DecodeLimit(dst, src []byte, limit int) ([]byte, error) {
 	return decodeWithLimits(dst, src, limit, 0)
 }

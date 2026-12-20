@@ -103,12 +103,16 @@ func (w *Writer) Reset(dst io.Writer) {
 	}
 }
 
-func (w *Writer) writeChunk(p []byte, op encoder.Operation) (n int, err error) {
+func (w *Writer) writeError() error {
 	if w.dst == nil {
-		return 0, errWriterClosed
+		return errWriterClosed
 	}
-	if w.err != nil {
-		return 0, w.err
+	return w.err
+}
+
+func (w *Writer) writeChunk(p []byte, op encoder.Operation) (n int, err error) {
+	if err := w.writeError(); err != nil {
+		return 0, err
 	}
 
 	if w.plan.Tier == encoder.TierQ0 {
@@ -192,6 +196,9 @@ func (w *Writer) WriteByte(c byte) error {
 // ReadFrom compresses bytes from r until EOF or the first error. Call Close to finish the stream.
 // This allows io.Copy(w, r) to achieve zero heap allocations in steady state.
 func (w *Writer) ReadFrom(r io.Reader) (n int64, err error) {
+	if err := w.writeError(); err != nil {
+		return 0, err
+	}
 	buf := copyBufPool.Get().(*[32768]byte)
 	defer copyBufPool.Put(buf)
 	b := buf[:]

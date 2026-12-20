@@ -1322,17 +1322,6 @@ type output struct {
 	direct bool
 }
 
-// Overlapping input must be consumed before the destination is written.
-// Compare addresses only; no pointer is reconstructed from an integer.
-func overlaps(a, b []byte) bool {
-	if len(a) == 0 || len(b) == 0 {
-		return false
-	}
-	x := uintptr(unsafe.Pointer(unsafe.SliceData(a)))
-	y := uintptr(unsafe.Pointer(unsafe.SliceData(b)))
-	return x-y < uintptr(len(b)) || y-x < uintptr(len(a))
-}
-
 // A single final compressed block that fits its window needs no ring.
 // Limit history to the declared output, even if dst has spare capacity.
 func (out *output) prepareHistory(s *Reader) {
@@ -1344,9 +1333,6 @@ func (out *output) prepareHistory(s *Reader) {
 	}
 	if n > cap(out.dst) {
 		out.dst = make([]byte, 0, n)
-	} else if overlaps(out.dst[:n], s.in) {
-		ensureRingBuffer(s)
-		return
 	}
 	s.ringbuffer = out.dst[:n:n]
 	s.ringbufferSize = n

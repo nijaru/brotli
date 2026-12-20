@@ -97,7 +97,7 @@ func TestOverlappingBlockInput(t *testing.T) {
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("offset %d: %v", offset, err)
 		}
-		if (r.ringbuffer != nil) != (offset < len(want)) {
+		if r.ringbuffer != nil {
 			t.Fatalf("offset %d: unexpected history allocation", offset)
 		}
 	}

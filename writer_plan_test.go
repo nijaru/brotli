@@ -47,22 +47,25 @@ func TestQ0LargeIncompressibleFragment(t *testing.T) {
 	}
 }
 
-func TestQ0WindowHeaders(t *testing.T) {
-	src := bytes.Repeat([]byte("window header"), 300)
-	for win := 10; win <= 24; win++ {
-		var output bytes.Buffer
-		w := NewWriterWithConfig(&output, WriterConfig{Quality: 0, LGWin: win})
-		if _, err := w.Write(src); err != nil {
-			t.Fatal(err)
-		}
-		if err := w.Close(); err != nil {
-			t.Fatal(err)
-		}
-		got, err := DecodeWithLimits(nil, output.Bytes(), len(src), win)
-		if err != nil || !bytes.Equal(got, src) {
-			t.Fatalf("LGWin %d decoded %d bytes: %v", win, len(got), err)
+func TestFastWindowHeaders(t *testing.T) {
+	src := bytes.Repeat([]byte("window header"), 11000)
+	for _, q := range []int{0, 1} {
+		for win := 10; win <= 24; win++ {
+			var output bytes.Buffer
+			w := NewWriterWithConfig(&output, WriterConfig{Quality: q, LGWin: win})
+			if _, err := w.Write(src); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := DecodeWithLimits(nil, output.Bytes(), len(src), win)
+			if err != nil || !bytes.Equal(got, src) {
+				t.Fatalf("Q%d LGWin %d decoded %d bytes: %v", q, win, len(got), err)
+			}
 		}
 	}
+
 }
 
 func TestStreamingHistoryWrap(t *testing.T) {

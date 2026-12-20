@@ -28,6 +28,20 @@ func TestBlockEncodeInterop(t *testing.T) {
 	}
 }
 
+func TestEncodeOverlappingInput(t *testing.T) {
+	// The first output fragment lands on top of the second input fragment.
+	src := bytes.Repeat([]byte("abcdefghijklmnopqrstuvwxyz012345"), 1<<14)
+	for _, q := range []int{0, 1, 6} {
+		buf := make([]byte, len(src)*2)
+		copy(buf, src)
+		wire := Encode(buf[1<<18:][:0], buf[:len(src)], q)
+		got, err := Decode(nil, wire)
+		if err != nil || !bytes.Equal(got, src) {
+			t.Fatalf("Q%d: decoded %d bytes: %v", q, len(got), err)
+		}
+	}
+}
+
 func TestBlockDecodeAcrossWindowsAndMembers(t *testing.T) {
 	// Force repeated ring wraps, then an empty member and another window size.
 	first := bytes.Repeat([]byte("abcd0123456789"), 4096)

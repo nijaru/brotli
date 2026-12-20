@@ -75,6 +75,33 @@ func TestWriterReadFromFinalData(t *testing.T) {
 	}
 }
 
+func TestReadFromDoesNotConsumeOnWriterError(t *testing.T) {
+	w := NewWriterLevel(incompleteWriter{}, 0)
+	if _, err := w.Write([]byte("input")); err != io.ErrShortWrite {
+		t.Fatalf("write: %v", err)
+	}
+	for _, want := range []error{io.ErrShortWrite, errWriterClosed} {
+		src := bytes.NewBufferString("unread")
+		n, err := w.ReadFrom(src)
+		if n != 0 || err != want || src.String() != "unread" {
+			t.Errorf("ReadFrom = %d, %v, remaining %q; want 0, %v and no read", n, err, src, want)
+		}
+		w.Close()
+	}
+}
+
+func TestDecodeOverlappingMembers(t *testing.T) {
+	first := bytes.Repeat([]byte("a"), 4096)
+	wire := append(Encode(nil, first, 6), Encode(nil, []byte("end"), 6)...)
+	want := append(first, "end"...)
+	buf := make([]byte, len(want))
+	copy(buf, wire)
+	got, err := DecodeLimit(buf[:0], buf[:len(wire)], len(want))
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("got %d bytes: %v", len(got), err)
+	}
+}
+
 type incompleteWriter struct{}
 
 func (incompleteWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }

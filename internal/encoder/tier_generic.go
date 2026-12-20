@@ -128,27 +128,18 @@ func checkFlushComplete(s *State) {
 }
 
 func encoderCompressStreamFast(s *State, op Operation, availableIn *uint, nextIn *[]byte) bool {
-	blockSizeLimit := uint(1) << s.Params.Lgwin
-	var commandBuf []uint32 = nil
-	var literalBuf []byte = nil
-	if s.Plan.Tier > TierQ1 {
-		return false
+	// Q1 searches within each independent fragment. For small windows keep
+	// the whole fragment within the legal distance (window minus 16).
+	blockSizeLimit := kCompressFragmentTwoPassBlockSize
+	if s.Params.Lgwin < 18 {
+		blockSizeLimit = common.MaxBackwardLimit(s.Params.Lgwin)
 	}
-
-	if s.Plan.Tier == TierQ1 {
-		blockSizeLimit = min(blockSizeLimit, kCompressFragmentTwoPassBlockSize)
-		twoPassBufSize := min(kCompressFragmentTwoPassBlockSize, min(*availableIn, blockSizeLimit))
-		if s.CommandBuf == nil || cap(s.CommandBuf) < int(twoPassBufSize) {
-			s.CommandBuf = make([]uint32, twoPassBufSize)
-			s.LiteralBuf = make([]byte, twoPassBufSize)
-		} else {
-			s.CommandBuf = s.CommandBuf[:twoPassBufSize]
-			s.LiteralBuf = s.LiteralBuf[:twoPassBufSize]
-		}
-
-		commandBuf = s.CommandBuf
-		literalBuf = s.LiteralBuf
+	size := min(*availableIn, blockSizeLimit)
+	if uint(cap(s.CommandBuf)) < size {
+		s.CommandBuf = make([]uint32, size)
+		s.LiteralBuf = make([]byte, size)
 	}
+	commandBuf, literalBuf := s.CommandBuf[:size], s.LiteralBuf[:size]
 
 	for {
 		if s.StreamState == streamFlushRequested && s.LastBytesBits != 0 {
@@ -260,16 +251,7 @@ func ensureInitialized(s *State) {
 
 	common.RingBufferSetup(&s.Params, &s.Ringbuffer_)
 
-	/* Initialize last byte with stream header. */
-	{
-		lgwin := int(s.Params.Lgwin)
-		if s.Plan.Tier == TierQ0 || s.Plan.Tier == TierQ1 {
-			lgwin = max(lgwin, 18)
-		}
-
-		encodeWindowBits(lgwin, s.Params.Large_window, &s.LastBytes, &s.LastBytesBits)
-	}
-
+	encodeWindowBits(int(s.Params.Lgwin), s.Params.Large_window, &s.LastBytes, &s.LastBytesBits)
 	s.IsInitialized = true
 }
 
@@ -691,46 +673,6 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 
 	if delta > uint64(inputBlockSize(s)) {
 		return false
-	}
-
-	if s.Plan.Tier == TierQ1 {
-		if s.CommandBuf == nil || cap(s.CommandBuf) < int(kCompressFragmentTwoPassBlockSize) {
-			s.CommandBuf = make([]uint32, kCompressFragmentTwoPassBlockSize)
-			s.LiteralBuf = make([]byte, kCompressFragmentTwoPassBlockSize)
-		} else {
-			s.CommandBuf = s.CommandBuf[:kCompressFragmentTwoPassBlockSize]
-			s.LiteralBuf = s.LiteralBuf[:kCompressFragmentTwoPassBlockSize]
-		}
-	}
-
-	if s.Plan.Tier == TierQ1 {
-		var storage []byte
-		storageIx := uint(s.LastBytesBits)
-
-		if delta == 0 && !isLast {
-			return true
-		}
-
-		storage = s.getStorage(int(2*bytes + 503))
-		storage[0] = byte(s.LastBytes)
-		storage[1] = byte(s.LastBytes >> 8)
-		table := fragmentTable(&s.LargeTable, 1<<16, uint(bytes))
-		compressFragmentTwoPass(
-			data[wrappedLastProcessedPos&mask:],
-			uint(bytes),
-			isLast,
-			s.CommandBuf,
-			s.LiteralBuf,
-			table,
-			&storageIx,
-			storage,
-		)
-
-		s.LastBytes = uint16(storage[storageIx>>3])
-		s.LastBytesBits = byte(storageIx & 7)
-		updateLastProcessedPos(s)
-		s.writeOutput(storage[:storageIx>>3])
-		return true
 	}
 
 	if s.Params.Hasher.Type_ == 0 {
