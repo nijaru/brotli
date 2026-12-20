@@ -2,8 +2,24 @@ package encoder
 
 import (
 	"bytes"
+	"math/rand"
 	"testing"
 )
+
+func TestUncompressedBlockStorage(t *testing.T) {
+	src := make([]byte, 256<<10)
+	rand.New(rand.NewSource(51)).Read(src)
+	for _, q := range []int{3, 6, 9, 10, 11} {
+		var s State
+		InitState(&s, NewPlan(q, 22, false))
+		if got := s.EncodeBlock(nil, src); !bytes.Contains(got, src) {
+			t.Fatalf("Q%d: expected a stored block", q)
+		}
+		if cap(s.Storage) > len(src)+1024 {
+			t.Fatalf("Q%d retained %d bytes for a stored block", q, cap(s.Storage))
+		}
+	}
+}
 
 func TestSparseCommandStorage(t *testing.T) {
 	// A large copy should not leave an input-sized command table in the pool.

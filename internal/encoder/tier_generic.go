@@ -276,7 +276,7 @@ var kStaticContextMapComplexUTF8 = [64]uint32{
 	1, 1, 9, 10, 1, 1, 9, 10, 1, 1, 9, 10, 1, 1, 9, 10,
 }
 
-func shouldCompress_encode(
+func shouldCompressMetaBlock(
 	data []byte,
 	mask uint,
 	lastFlushPos uint64,
@@ -486,60 +486,48 @@ func decideOverLiteralContextModeling(
 	}
 }
 
-func writeMetaBlockInternal(
-	data []byte,
-	mask uint,
-	lastFlushPos uint64,
-	bytes uint,
-	isLast bool,
-	literalContextMode int,
-	params *common.EncoderParams,
-	prevByte byte,
-	prevByte2 byte,
-	numLiterals uint,
-	commands []Command,
-	savedDistCache []int,
-	distCache []int,
-	storageIx *uint,
-	storage []byte,
-) {
-	wrappedLastFlushPos := wrapPosition(lastFlushPos)
-	var lastBytes uint16
-	var lastBytesBits byte
+func (s *State) encodeMetaBlock(data []byte, mask, size uint, isLast bool, literalContextMode int) ([]byte, uint) {
+	compress := shouldCompressMetaBlock(data, mask, s.LastFlushPos, size, s.NumLiterals, uint(len(s.Commands)))
+	// Only a trial compression needs room for expansion. A stored block
+	// needs the input plus space for the header and trailing bit writes.
+	capacity := size + 503
+	if compress {
+		capacity += size
+	}
+	storage := s.getStorage(int(capacity))
+	ix := uint(s.LastBytesBits)
+	storage[0], storage[1] = byte(s.LastBytes), byte(s.LastBytes>>8)
+	if size == 0 {
+		WriteBits(2, 3, &ix, storage) // ISLAST and ISEMPTY
+		return storage, (ix + 7) &^ 7
+	}
+
+	pos := uint(wrapPosition(s.LastFlushPos))
+	if compress {
+		s.storeCompressed(data, pos, size, mask, isLast, literalContextMode, &ix, storage)
+		if ix>>3 <= size+4 {
+			return storage, ix
+		}
+		ix = uint(s.LastBytesBits)
+		storage[0], storage[1] = byte(s.LastBytes), byte(s.LastBytes>>8)
+	}
+
+	// A stored block doesn't use the parser's distance cache updates.
+	copy(s.DistCache[:], s.SavedDistCache[:4])
+	StoreUncompressedMetaBlock(isLast, data, pos, mask, size, &ix, storage)
+	return storage, ix
+}
+
+func (s *State) storeCompressed(data []byte, pos, bytes, mask uint, isLast bool, literalContextMode int, storageIx *uint, storage []byte) {
+	params := &s.Params
+	commands := s.Commands
+	prevByte, prevByte2 := s.PrevByte, s.PrevByte2
 	literalContextLut := common.GetContextLUT(literalContextMode)
 	blockParams := *params
-
-	if bytes == 0 {
-		/* Write the ISLAST and ISEMPTY bits. */
-		WriteBits(2, 3, storageIx, storage)
-
-		*storageIx = (*storageIx + 7) &^ 7
-		return
-	}
-
-	if !shouldCompress_encode(data, mask, lastFlushPos, bytes, numLiterals, uint(len(commands))) {
-		/* Restore the distance cache, as its last update by
-		   CreateBackwardReferences is now unused. */
-		copy(distCache, savedDistCache[:4])
-
-		StoreUncompressedMetaBlock(
-			isLast,
-			data,
-			uint(wrappedLastFlushPos),
-			mask,
-			bytes,
-			storageIx,
-			storage,
-		)
-		return
-	}
-
-	lastBytes = uint16(storage[1])<<8 | uint16(storage[0])
-	lastBytesBits = byte(*storageIx)
 	if params.Quality < MinQualityForBlockSplit {
 		StoreMetaBlockTrivial(
 			data,
-			uint(wrappedLastFlushPos),
+			pos,
 			bytes,
 			mask,
 			isLast,
@@ -553,11 +541,11 @@ func writeMetaBlockInternal(
 		if params.Quality < MinQualityForHqBlockSplitting {
 			var numLiteralContexts uint = 1
 			var literalContextMap []uint32 = nil
-			decideOverLiteralContextModeling(data, uint(wrappedLastFlushPos), bytes, mask, params.Quality, params.Size_hint, &numLiteralContexts, &literalContextMap)
+			decideOverLiteralContextModeling(data, pos, bytes, mask, params.Quality, params.Size_hint, &numLiteralContexts, &literalContextMap)
 
-			BuildMetaBlockGreedy(data, uint(wrappedLastFlushPos), mask, prevByte, prevByte2, literalContextLut, numLiteralContexts, literalContextMap, commands, mb)
+			BuildMetaBlockGreedy(data, pos, mask, prevByte, prevByte2, literalContextLut, numLiteralContexts, literalContextMap, commands, mb)
 		} else {
-			BuildMetaBlock(data, uint(wrappedLastFlushPos), mask, &blockParams, prevByte, prevByte2, commands, literalContextMode, mb)
+			BuildMetaBlock(data, pos, mask, &blockParams, prevByte, prevByte2, commands, literalContextMode, mb)
 		}
 
 		if params.Quality >= MinQualityForOptimizeHistograms {
@@ -572,26 +560,8 @@ func writeMetaBlockInternal(
 			optimizeHistograms(numEffectiveDistCodes, mb)
 		}
 
-		StoreMetaBlock(data, uint(wrappedLastFlushPos), bytes, mask, prevByte, prevByte2, isLast, &blockParams, literalContextMode, commands, mb, storageIx, storage)
+		StoreMetaBlock(data, pos, bytes, mask, prevByte, prevByte2, isLast, &blockParams, literalContextMode, commands, mb, storageIx, storage)
 		FreeMetaBlockSplit(mb)
-	}
-
-	if bytes+4 < *storageIx>>3 {
-		/* Restore the distance cache and last byte. */
-		copy(distCache, savedDistCache[:4])
-
-		storage[0] = byte(lastBytes)
-		storage[1] = byte(lastBytes >> 8)
-		*storageIx = uint(lastBytesBits)
-		StoreUncompressedMetaBlock(
-			isLast,
-			data,
-			uint(wrappedLastFlushPos),
-			mask,
-			bytes,
-			storageIx,
-			storage,
-		)
 	}
 }
 
@@ -751,28 +721,8 @@ func encodeData(s *State, isLast bool, forceFlush bool) bool {
 	}
 
 	{
-		metablockSize := uint32(s.InputPos - s.LastFlushPos)
-		storage := s.getStorage(int(2*metablockSize + 503))
-		storageIx := uint(s.LastBytesBits)
-		storage[0] = byte(s.LastBytes)
-		storage[1] = byte(s.LastBytes >> 8)
-		writeMetaBlockInternal(
-			data,
-			uint(mask),
-			s.LastFlushPos,
-			uint(metablockSize),
-			isLast,
-			literalContextMode,
-			&s.Params,
-			s.PrevByte,
-			s.PrevByte2,
-			s.NumLiterals,
-			s.Commands,
-			s.SavedDistCache[:],
-			s.DistCache[:],
-			&storageIx,
-			storage,
-		)
+		size := uint(s.InputPos - s.LastFlushPos)
+		storage, storageIx := s.encodeMetaBlock(data, uint(mask), size, isLast, literalContextMode)
 		s.LastBytes = uint16(storage[storageIx>>3])
 		s.LastBytesBits = byte(storageIx & 7)
 		s.LastFlushPos = s.InputPos
