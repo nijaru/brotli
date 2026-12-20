@@ -738,6 +738,22 @@ func zopfliCreateCommands(
 	*last_insert_len += num_bytes - pos
 }
 
+// Searches never straddle pages. Both parsing passes can consume each
+// position's matches directly, including positions skipped by a long copy.
+type matchCursor struct {
+	pages   [][]hash.BackwardMatch
+	current []hash.BackwardMatch
+}
+
+func (c *matchCursor) take(n byte) []hash.BackwardMatch {
+	if int(n) > len(c.current) {
+		c.current, c.pages = c.pages[0], c.pages[1:]
+	}
+	m := c.current[:n]
+	c.current = c.current[n:]
+	return m
+}
+
 func zopfliIterate(
 	num_bytes uint,
 	position uint,
@@ -747,25 +763,26 @@ func zopfliIterate(
 	dist_cache []int,
 	model *zopfliCostModel,
 	num_matches []byte,
-	matches []hash.BackwardMatch,
+	pages [][]hash.BackwardMatch,
 	nodes []zopfliNode,
 ) uint {
 	var max_backward_limit uint = common.MaxBackwardLimit(params.Lgwin)
 	var max_zopfli_len uint = maxZopfliLen(params)
 	var queue startPosQueue
-	var cur_match_pos uint = 0
+	cursor := matchCursor{pages: pages}
 	var i uint
 	nodes[0] = zopfliNode{}
 	initStartPosQueue(&queue)
 	for i = 0; i+3 < num_bytes; i++ {
-		var skip uint = updateNodes(num_bytes, position, i, ringbuffer, ringbuffer_mask, params, max_backward_limit, dist_cache, matches[cur_match_pos:][:num_matches[i]], model, &queue, nodes)
+		matches := cursor.take(num_matches[i])
+		skip := updateNodes(num_bytes, position, i, ringbuffer, ringbuffer_mask, params, max_backward_limit, dist_cache, matches, model, &queue, nodes)
 		if skip < LongCopyQuickStep {
 			skip = 0
 		}
-		cur_match_pos += uint(num_matches[i])
-		if num_matches[i] == 1 &&
-			hash.BackwardMatchLength(matches[cur_match_pos-1]) > max_zopfli_len {
-			skip = max(hash.BackwardMatchLength(matches[cur_match_pos-1]), skip)
+		if len(matches) == 1 {
+			if length := hash.BackwardMatchLength(matches[0]); length > max_zopfli_len {
+				skip = max(length, skip)
+			}
 		}
 
 		if skip > 1 {
@@ -776,7 +793,7 @@ func zopfliIterate(
 					break
 				}
 				evaluateNode(position, i, max_backward_limit, dist_cache, model, &queue, nodes)
-				cur_match_pos += uint(num_matches[i])
+				cursor.take(num_matches[i])
 				skip--
 			}
 		}
@@ -930,7 +947,7 @@ func createHqZopfliBackwardReferences(
 	commands *[]Command,
 	num_literals *uint,
 	zNodes *[]zopfliNode,
-	zMatches *[]hash.BackwardMatch,
+	zMatches *[][]hash.BackwardMatch,
 	zNumMatches *[]byte,
 	zLiteralCosts *[]float32,
 	zCostDist *[]float32,
@@ -941,7 +958,9 @@ func createHqZopfliBackwardReferences(
 	// MaxNumMatchesH10 candidates per position, so each count fits in a byte.
 	const _ byte = hash.MaxNumMatchesH10
 	num_matches := scratch(zNumMatches, int(num_bytes))
-	matches := (*zMatches)[:0]
+	pages := *zMatches
+	page := 0
+	var matches []hash.BackwardMatch
 
 	var store_end uint
 	if num_bytes >= handle.StoreLookahead() {
@@ -951,16 +970,19 @@ func createHqZopfliBackwardReferences(
 	}
 	for i := uint(0); i+handle.HashTypeLength()-1 < num_bytes; i++ {
 		pos := position + i
-		start := len(matches)
-		// Start with one candidate per byte rather than four. Grow only
-		// when a denser parse needs room for another complete search.
-		if cap(matches)-start < hash.MaxNumMatchesH10 {
-			growth := max(cap(matches)/4, 1<<15)
-			size := max(int(num_bytes), cap(matches)+growth, start+hash.MaxNumMatchesH10)
-			next := make([]hash.BackwardMatch, start, size)
-			copy(next, matches)
-			matches = next
+		// Keep each search contiguous without copying earlier candidates
+		// when a dense block outgrows its initial storage.
+		if cap(matches)-len(matches) < hash.MaxNumMatchesH10 {
+			if page > 0 {
+				pages[page-1] = matches
+			}
+			if page == len(pages) {
+				pages = append(pages, make([]hash.BackwardMatch, 0, matchesPerPage))
+			}
+			matches = pages[page][:0]
+			page++
 		}
+		start := len(matches)
 		n := handle.FindMatches(ringbuffer, ringbuffer_mask,
 			pos, num_bytes-i, min(pos, max_backward_limit), params,
 			matches[start:start+hash.MaxNumMatchesH10])
@@ -981,7 +1003,10 @@ func createHqZopfliBackwardReferences(
 			i += length - 1
 		}
 	}
-	*zMatches = matches
+	if page > 0 {
+		pages[page-1] = matches
+	}
+	*zMatches = pages
 
 	var model zopfliCostModel
 	orig_num_literals := *num_literals
@@ -1011,7 +1036,7 @@ func createHqZopfliBackwardReferences(
 			dist_cache,
 			&model,
 			num_matches,
-			matches,
+			pages[:page],
 			nodes,
 		)
 		// Leave a little room for the revised path in the second pass.

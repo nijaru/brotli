@@ -44,7 +44,7 @@ type State struct {
 	LiteralBuf       []byte
 	// Zopfli reusable buffers (Q10-Q11)
 	ZopfliNodes        []zopfliNode
-	ZopfliMatches      []hash.BackwardMatch
+	ZopfliMatches      [][]hash.BackwardMatch
 	ZopfliNumMatches   []byte
 	ZopfliLiteralCosts []float32
 	ZopfliCostDist     []float32
@@ -67,7 +67,7 @@ type workspace struct {
 	literalBuf         []byte
 	largeTable         []uint32
 	zopfliNodes        []zopfliNode
-	zopfliMatches      []hash.BackwardMatch
+	zopfliMatches      [][]hash.BackwardMatch
 	zopfliNumMatches   []byte
 	zopfliLiteralCosts []float32
 	zopfliCostDist     []float32
@@ -79,7 +79,8 @@ const (
 	maxPooledEncoderRing     = 9 << 20
 	maxPooledEncoderStorage  = 4 << 20
 	maxPooledEncoderCommands = 128 << 10
-	maxPooledZopfliMatches   = 1 << 20
+	matchesPerPage           = 1 << 15
+	maxPooledMatchPages      = (1 << 20) / matchesPerPage
 )
 
 func trimRetainedSlice[T any](buf *[]T, maxCap int) {
@@ -95,7 +96,9 @@ func (w *workspace) trim() {
 	trimRetainedSlice(&w.ringData, maxPooledEncoderRing)
 	trimRetainedSlice(&w.storage, maxPooledEncoderStorage)
 	trimRetainedSlice(&w.commands, maxPooledEncoderCommands)
-	trimRetainedSlice(&w.zopfliMatches, maxPooledZopfliMatches)
+	if len(w.zopfliMatches) > maxPooledMatchPages {
+		w.zopfliMatches = nil
+	}
 }
 
 var workspacePools sync.Map // map[Plan]*sync.Pool of *workspace
