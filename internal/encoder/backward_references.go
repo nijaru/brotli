@@ -119,10 +119,10 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 			}
 			pos++
 			insert++
-			// After a dozen misses, scan for the next repeated prefix.
-			// Keep indexing every byte through medium-length literal fields;
-			// on longer runs hand back to sparse search.
-			const scanStart, scanLimit = 12, 128
+			// After eight literals, scan for a repeated prefix instead of
+			// pricing every position. Keep indexing medium-length fields
+			// densely before switching to sparse search.
+			const scanStart, scanLimit = 8, 128
 			if insert >= scanStart && insert < scanLimit && pos+keyLen < end {
 				if scanner, ok := h.(literalScanner); ok {
 					stop := min(pos+(scanLimit-insert), end-keyLen)

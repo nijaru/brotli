@@ -1,7 +1,6 @@
 package encoder
 
 import (
-	"encoding/binary"
 	"math"
 
 	"github.com/nijaru/brotli/internal/common"
@@ -62,8 +61,7 @@ func shortMatches(out *[common.NumDistanceShortCodes]shortMatch, cache [4]int, d
 	}
 	for group := 0; group < 2; group++ {
 		base := cache[group]
-		p := (pos - uint(base) - 3) & mask
-		if p+7 <= mask && p+7 < uint(len(data)) && !common.PairMayMatch(binary.LittleEndian.Uint64(data[p:]), data[cur], data[cur+1]) {
+		if !common.NearPair(data, pos-uint(base), mask, data[cur], data[cur+1]) {
 			continue
 		}
 		codeBase := uint(4 + group*6)

@@ -126,7 +126,7 @@ func checkRecent(data []byte, mask uint, cache []int, count int, pos, maxLen, ma
 	best = checkGroup(data, mask, cache[:min(count, 4)], 0, pos, maxLen, maxBack, best, out)
 	for start := 4; start < count && best < maxLen; start += 6 {
 		base := cache[(start-4)/6]
-		if common.NearPair(data, pos, mask, base) {
+		if common.NearPair(data, pos-uint(base), mask, data[pos&mask], data[(pos&mask)+1]) {
 			offsets := [6]int{base - 1, base + 1, base - 2, base + 2, base - 3, base + 3}
 			best = checkGroup(data, mask, offsets[:], start, pos, maxLen, maxBack, best, out)
 		}

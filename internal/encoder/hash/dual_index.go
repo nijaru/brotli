@@ -192,7 +192,7 @@ func (h *dualIndex[P, N, F]) FindLongestMatch(dict *common.EncoderDictionary, da
 		}
 		for start, countDist := 4, h.params.Num_last_distances_to_check; start < countDist && best < maxLen; start += 6 {
 			base := cache[(start-4)/6]
-			if !common.NearPair(data, pos, mask, base) {
+			if !common.NearPair(data, pos-uint(base), mask, data[cur], data[cur+1]) {
 				continue
 			}
 			offsets := [6]int{base - 1, base + 1, base - 2, base + 2, base - 3, base + 3}

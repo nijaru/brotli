@@ -13,25 +13,23 @@ var shortDelta = [16]int8{0, 0, 0, 0, -1, 1, -2, 2, -3, 3, -1, 1, -2, 2, -3, 3}
 
 // NearPair reports whether any of the six offsets can match two bytes.
 // At a ring boundary let the caller check candidates individually.
-func NearPair(data []byte, pos, mask uint, base int) bool {
-	p := (pos - uint(base) - 3) & mask
+func NearPair(data []byte, center, mask uint, a, b byte) bool {
+	p := (center - 3) & mask
 	if p+7 > mask || p+7 >= uint(len(data)) {
 		return true
 	}
-	cur := pos & mask
-	return PairMayMatch(binary.LittleEndian.Uint64(data[p:]), data[cur], data[cur+1])
+	return pairMatches(binary.LittleEndian.Uint64(data[p:]), a, b)
 }
 
-// PairMayMatch tests the seven overlapping pairs in a little-endian word.
+// pairMatches tests the seven overlapping pairs in a little-endian word.
 // Exclude the center pair, which direct distance codes check separately.
-// Borrow across byte lanes can add false positives, never false negatives.
-func PairMayMatch(word uint64, a, b byte) bool {
+// A lane is zero only when both bytes match. Set the center and the
+// incomplete last lane to nonzero before testing for any zero byte.
+func pairMatches(word uint64, a, b byte) bool {
 	const ones = 0x0101010101010101
 	const highs = ones * 128
 	x := word ^ uint64(a)*ones
 	y := word ^ uint64(b)*ones
-	first := (x - ones) &^ x & highs
-	second := (y - ones) &^ y & highs
-	const center = 0x80 << (3 * 8)
-	return first&(second>>8)&^center != 0
+	diff := x | y>>8 | 0x8000000080000000
+	return (diff-ones)&^diff&highs != 0
 }
