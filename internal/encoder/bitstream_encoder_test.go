@@ -6,6 +6,44 @@ import (
 	"github.com/nijaru/brotli/internal/common"
 )
 
+func TestLiteralPairsAcrossBlocks(t *testing.T) {
+	// The first pair wraps the ring. An odd literal then finishes block
+	// zero, so the second pair needs both a new block and the old context.
+	input := []byte("abcdefgh")
+	lut := common.GetContextLUT(0)
+	cmd := Command{Insert_len_: 5, Copy_len_: 2, Cmd_prefix_: CombineLengthCodes(5, 0, true)}
+	for _, mapped := range []bool{false, true} {
+		var contexts []uint32
+		if mapped {
+			contexts = make([]uint32, 128)
+			for i := range contexts {
+				contexts[i] = uint32(i/64*2 + i%2)
+			}
+		}
+		lit := blockEncoder{histogram_length_: 256, block_len_: 3, block_types_: []byte{0, 1}, block_lengths_: []uint32{3, 2}, depths_: make([]byte, 1024), bits_: make([]uint16, 1024)}
+		for i := range lit.bits_ {
+			lit.depths_[i], lit.bits_[i] = 10, uint16(i)
+		}
+		cmds := blockEncoder{block_len_: 1, depths_: make([]byte, 128), bits_: make([]uint16, 128)}
+		var got, want [24]byte
+		n := emitCommands(input, 7, 7, 'g', 'f', lut, []Command{cmd}, &lit, &cmds, &blockEncoder{}, contexts, nil, 3, got[:])
+		ix := uint(3)
+		for i, c := range []byte("habcd") {
+			if i == 3 {
+				storeBlockSwitch(&blockSplitCode{}, 2, 1, false, &ix, want[:])
+			}
+			table := i / 3
+			if mapped {
+				table = table*2 + int(input[(6+i)&7]&1)
+			}
+			WriteBits(10, uint64(table*256+int(c)), &ix, want[:])
+		}
+		if got != want || n != ix || lit.block_len_ != 0 || lit.block_ix_ != 1 {
+			t.Fatalf("mapped %t: got %x (%d bits), want %x (%d bits)", mapped, got, n, want, ix)
+		}
+	}
+}
+
 func TestCommandExtra(t *testing.T) {
 	// Check the shared decoding table against the encoder's length classes,
 	// including both implicit-distance groups and the largest 48-bit pair.

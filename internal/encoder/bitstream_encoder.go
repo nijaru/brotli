@@ -1436,21 +1436,40 @@ func emitCommands(input []byte, pos, mask uint, prev, prev2 byte, lut common.Con
 			WriteBits(depth, bits, &ix, storage)
 			WriteBits(extra, value, &ix, storage)
 		}
-		for n := cmd.Insert_len_; n > 0; n-- {
+		for n := uint(cmd.Insert_len_); n > 0; {
 			if lit.block_len_ == 0 {
 				lit.nextBlock(literalStride, &ix, storage)
 			}
-			lit.block_len_--
-			literal := input[pos&mask]
+			run := min(n, lit.block_len_)
+			lit.block_len_ -= run
+			n -= run
 			base := lit.entropy_ix_
-			if len(literalMap) != 0 {
-				ctx := uint(common.GetContext(prev, prev2, lut))
-				base = uint(literalMap[base+ctx]) * lit.histogram_length_
-				prev2, prev = prev, literal
+			// Two literal codes fit in 30 bits. The second context depends
+			// on the first input byte, not on its encoded representation.
+			for ; run >= 2; run -= 2 {
+				x, y := input[pos&mask], input[(pos+1)&mask]
+				a, b := base, base
+				if len(literalMap) != 0 {
+					a = uint(literalMap[base+uint(common.GetContext(prev, prev2, lut))]) * lit.histogram_length_
+					b = uint(literalMap[base+uint(common.GetContext(x, prev, lut))]) * lit.histogram_length_
+					prev2, prev = x, y
+				}
+				a += uint(x)
+				b += uint(y)
+				depth := uint(lit.depths_[a])
+				WriteBits(depth+uint(lit.depths_[b]), uint64(lit.bits_[a])|uint64(lit.bits_[b])<<depth, &ix, storage)
+				pos += 2
 			}
-			sym := base + uint(literal)
-			WriteBits(uint(lit.depths_[sym]), uint64(lit.bits_[sym]), &ix, storage)
-			pos++
+			if run != 0 {
+				literal := input[pos&mask]
+				if len(literalMap) != 0 {
+					base = uint(literalMap[base+uint(common.GetContext(prev, prev2, lut))]) * lit.histogram_length_
+					prev2, prev = prev, literal
+				}
+				sym := base + uint(literal)
+				WriteBits(uint(lit.depths_[sym]), uint64(lit.bits_[sym]), &ix, storage)
+				pos++
+			}
 		}
 		if length := CommandCopyLen(cmd); length != 0 {
 			pos += uint(length)
