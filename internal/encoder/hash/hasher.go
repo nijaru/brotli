@@ -59,7 +59,6 @@ type SearchResult struct {
 
 const (
 	KHashMul32     uint32 = 0x1E35A7BD
-	kHashMul64     uint64 = 0x1E35A7BD1E35A7BD
 	kHashMul64Long uint64 = 0x1FE35A7BD3579BD3
 )
 
@@ -309,11 +308,11 @@ func newIndex[P position](p common.HasherParams) Matcher {
 func newHasher(p common.HasherParams) Matcher {
 	switch p.Type_ {
 	case 2:
-		return newQuick[[1]uint32](16, 5, true)
+		return newQuick[[6]byte](16)
 	case 3:
-		return newQuick[[2]uint32](16, 5, false)
+		return newQuick[[7]byte](16)
 	case 4:
-		return newQuick[[4]uint32](17, 5, true)
+		return newQuick[[8]byte](17)
 	case 5:
 		return &h5{}
 	case 6:
@@ -347,7 +346,7 @@ func newHasher(p common.HasherParams) Matcher {
 			numLastDistancesToCheck: 16,
 		}
 	case 54:
-		return newQuick[[4]uint32](20, 7, false)
+		return newQuick[[8]byte](19)
 	case 55:
 		return &hashComposite{
 			primary: newHasher(common.HasherParams{Type_: 54}),

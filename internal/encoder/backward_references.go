@@ -72,13 +72,13 @@ type literalScanner interface {
 // candidate without searching (or inserting) that position twice.
 func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 	switch h := s.Hasher_.(type) {
-	case *hash.Quick[[1]uint32]:
+	case *hash.Quick[[6]byte]:
 		parseQuick(s, h, data, mask, pos, size)
 		return
-	case *hash.Quick[[2]uint32]:
+	case *hash.Quick[[7]byte]:
 		parseQuick(s, h, data, mask, pos, size)
 		return
-	case *hash.Quick[[4]uint32]:
+	case *hash.Quick[[8]byte]:
 		parseQuick(s, h, data, mask, pos, size)
 		return
 	}
@@ -134,7 +134,7 @@ func (s *State) parseLazy(data []byte, mask, pos, size uint) {
 			}
 			if pos > sparseAt {
 				// Progressively thin the index during long literal runs.
-				stride := sparseStride(pos, sparseAt, spree)
+				stride := sparseStride(pos, sparseAt, spree, 8)
 				if adaptive && pos > sparseAt+32*spree && minScore == hash.ScoreBase+minMatchGain {
 					// Long high-entropy runs rarely repay dense hash probes.
 					stride = 16
@@ -189,9 +189,9 @@ func historyRange(pos, length, distance, storeEnd uint) (uint, uint) {
 	return first, last
 }
 
-func sparseStride(pos, sparseAt, spree uint) uint {
+func sparseStride(pos, sparseAt, spree, maxStride uint) uint {
 	if pos > sparseAt+16*spree {
-		return 8
+		return maxStride
 	}
 	if pos > sparseAt+4*spree {
 		return 4
@@ -201,7 +201,7 @@ func sparseStride(pos, sparseAt, spree uint) uint {
 
 // Keep the quick matcher concrete throughout the loop. These plans have
 // fixed match prices and need neither literal sampling nor a prefix scan.
-func parseQuick[R hash.QuickRow](s *State, h *hash.Quick[R], data []byte, mask, pos, size uint) {
+func parseQuick[P hash.QuickPrefix](s *State, h *hash.Quick[P], data []byte, mask, pos, size uint) {
 	minScore := uint(hash.ScoreBase + minMatchGain)
 	p := &s.Params
 	cache := s.DistCache[:]
@@ -224,8 +224,8 @@ func parseQuick[R hash.QuickRow](s *State, h *hash.Quick[R], data []byte, mask, 
 			pos++
 			insert++
 			if pos > sparseAt {
-				// Progressively thin the index during long literal runs.
-				stride := sparseStride(pos, sparseAt, spree)
+				// After a sustained literal run, sample one position per 16 bytes.
+				stride := sparseStride(pos, sparseAt, spree, 16)
 				stop := min(pos+4*stride, end-max(lookahead-1, stride))
 				for pos < stop {
 					h.Store(data, mask, pos)
