@@ -116,6 +116,36 @@ func TestHTTPCompressorBrotli(t *testing.T) {
 	}
 }
 
+func TestHTTPCompressorRepresentationHeaders(t *testing.T) {
+	for _, coding := range []string{"br", "gzip", "identity"} {
+		t.Run(coding, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/", nil)
+			req.Header.Set("Accept-Encoding", coding)
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Length", "5")
+			rec.Header().Set("ETag", `"plain"`)
+			w, err := HTTPCompressor(rec, req, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(w, "hello"); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			h := rec.Result().Header
+			length, tag := "5", `"plain"`
+			if coding != "identity" {
+				length, tag = "", `W/"plain"`
+			}
+			if h.Get("Content-Length") != length || h.Get("ETag") != tag {
+				t.Fatal(h)
+			}
+		})
+	}
+}
+
 func TestHTTPCompressorIdentity(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()

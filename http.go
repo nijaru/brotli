@@ -41,19 +41,28 @@ func (pw *pooledWriterWrapper) Close() error {
 // Respond with 406 Not Acceptable in that case. Otherwise, close the returned
 // writer before the handler returns. level is a Brotli quality (0–11), mapped
 // to the corresponding gzip level if gzip is selected.
+// Set Content-Type before writing. When compressing, HTTPCompressor removes
+// the original length and weakens a strong ETag for the encoded representation.
 func HTTPCompressor(w http.ResponseWriter, r *http.Request, level int) (io.WriteCloser, error) {
 	addVaryAcceptEncoding(w)
 
-	switch negotiateContentEncoding(r, []string{"br", "gzip"}) {
+	coding := negotiateContentEncoding(r, []string{"br", "gzip"})
+	if coding == "br" || coding == "gzip" {
+		h := w.Header()
+		h.Set("Content-Encoding", coding)
+		h.Del("Content-Length")
+		if tag := h.Get("ETag"); strings.HasPrefix(tag, `"`) {
+			h.Set("ETag", "W/"+tag)
+		}
+	}
+	switch coding {
 	case "br":
-		w.Header().Set("Content-Encoding", "br")
 		pool := getWriterPool(level)
 		return &pooledWriterWrapper{
 			w:    pool.Get(w),
 			pool: pool,
 		}, nil
 	case "gzip":
-		w.Header().Set("Content-Encoding", "gzip")
 		return gzip.NewWriterLevel(w, gzipLevelForBrotliLevel(level))
 	case "identity":
 		return nopCloser{w}, nil
